@@ -98,7 +98,7 @@ hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount" "$tmp
 codesign --verify --strict "$mount/Decant.app"
 [[ -L $mount/Applications && $(readlink "$mount/Applications") == /Applications ]]
 [[ -f $mount/.DS_Store && -f $mount/.VolumeIcon.icns ]]
-ls "$mount/.background/"* >/dev/null
+[[ -f $mount/.background.tiff ]]
 hdiutil detach -quiet "$mount"
 
 rm -rf dist/Decant.app dist/Decant-macOS.*
