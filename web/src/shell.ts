@@ -62,14 +62,17 @@ function references(): El {
     ...Object.entries(links).map(([name, href]) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, name)))
 }
 
+const userGuide = 'https://ottawacloudconsulting.github.io/decant-docs/desktop-guide/'
+
 // AGPL-3.0 section 0 "Appropriate Legal Notices": copyright, no warranty, where to read the
 // licence, and (section 13) where to get the source. The signed-out page carries the same
 // links, but signed-in users and the desktop app, which never signs out, see only this.
-function legalNotice(): El {
+function legalNotice(desktop: boolean): El {
   const link = (href: string, label: string) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label)
   return h('footer', { class: 'legal', 'aria-label': 'Legal notices' },
     h('small', {}, 'Copyright (C) 2026 Ottawa Cloud Consulting Inc. Free software under the GNU AGPL 3.0 or later, with no warranty.'),
-    h('small', {}, link('https://github.com/OttawaCloudConsulting/decant-server', 'Source code'), ' · ',
+    h('small', {}, ...(desktop ? [link(userGuide, 'User guide'), ' · '] : []),
+      link('https://github.com/OttawaCloudConsulting/decant-server', 'Source code'), ' · ',
       link('https://www.gnu.org/licenses/agpl-3.0.html', 'Licence')))
 }
 
@@ -129,7 +132,7 @@ export function shell(account: Account, path: string, dark: boolean, page: El): 
         h('div', {}, h('strong', {}, account.name),
           h('small', {}, (account.roles ?? []).map(r => r.replaceAll('_', ' ')).join(', ') || 'No role')),
         h('button', { type: 'button', id: 'sign-out', title: 'Sign out', 'aria-label': 'Sign out' }, icon('exit'))),
-      legalNotice()),
+      legalNotice(!!account.desktop)),
     h('header', {},
       h('button', { id: 'menu', 'aria-expanded': 'false', 'aria-controls': 'navigation', 'aria-label': 'Menu' }, icon('menu')),
       ...(path === '/' && account.permissions.includes('read_dashboards') ? [h('h1', {}, 'Dashboard')] : []),

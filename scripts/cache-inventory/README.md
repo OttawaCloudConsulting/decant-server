@@ -35,9 +35,9 @@ with a nonzero exit and no inventory.
 
 ## Reclaim verified orphans
 
-First [back up and restore a copy](https://github.com/OttawaCloudConsulting/decant-docs/blob/main/docs/recovery.md). Rehearse on the
+First [back up and restore a copy](https://ottawacloudconsulting.github.io/decant-docs/recovery/). Rehearse on the
 restored host with its upstreams offline. Keep the backup intact. For a
-disposable rehearsal, use the [recovery prerequisites](https://github.com/OttawaCloudConsulting/decant-docs/blob/main/docs/recovery.md#rehearse-without-production-data)
+disposable rehearsal, use the [recovery prerequisites](https://ottawacloudconsulting.github.io/decant-docs/recovery/#rehearse-without-production-data)
 and run the following command on Linux with loopback ports 19400 through 19402 free.
 
 ```sh
@@ -77,7 +77,7 @@ identities. Older, unpaired installations still support inventory.
 
 4. Match `removed` and `reclaimed_bytes` to the preview. The other fields
    describe the inventory before removal. Run a fresh preview. Expect an
-   empty `orphans` list. Restart Decant and [verify downloads and denials](https://github.com/OttawaCloudConsulting/decant-docs/blob/main/docs/recovery.md#verify-before-routing-traffic).
+   empty `orphans` list. Restart Decant and [verify downloads and denials](https://ottawacloudconsulting.github.io/decant-docs/recovery/#verify-before-routing-traffic).
 
 Preview and apply both lock the directory, read both catalogs, and check
 image references. They hash each candidate and reject unsafe paths, uncertain

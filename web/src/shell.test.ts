@@ -193,6 +193,7 @@ test('signed-in and desktop shells show the copyright, no-warranty notice, sourc
     assert.match(text(legal), /GNU AGPL 3\.0 or later, with no warranty/)
     const links = Object.fromEntries(elements(legal).filter(e => e.tag === 'a').map(e => [text(e), e.attrs.href]))
     assert.deepEqual(links, {
+      ...(me.desktop ? { 'User guide': 'https://ottawacloudconsulting.github.io/decant-docs/desktop-guide/' } : {}),
       'Source code': 'https://github.com/OttawaCloudConsulting/decant-server',
       'Licence': 'https://www.gnu.org/licenses/agpl-3.0.html',
     })
