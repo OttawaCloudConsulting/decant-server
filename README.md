@@ -4,9 +4,10 @@ Decant is a self-hosted package gateway. It caches upstream artifacts and applie
 
 ## Get started
 
-- **macOS** — [Build the desktop app](https://github.com/OttawaCloudConsulting/decant-docs/blob/main/docs/desktop.md) and try a local npm pull.
-- **Linux** — [Run the container](https://github.com/OttawaCloudConsulting/decant-docs/blob/main/docs/container.md) with persistent storage and configure the first administrator.
-- **Operations** — Read the [operator guides](https://github.com/OttawaCloudConsulting/decant-docs/blob/main/docs/index.md) before routing clients through the gateway. Check failure modes and data freshness for each ecosystem.
+- **macOS** — [Build the desktop app](https://ottawacloudconsulting.github.io/decant-docs/desktop/) and try a local npm pull.
+- **Using the Mac app** — Follow the [user guide](https://ottawacloudconsulting.github.io/decant-docs/desktop-guide/) to route package pulls through Decant and respond when it blocks a vulnerable package.
+- **Linux** — [Run the container](https://ottawacloudconsulting.github.io/decant-docs/container/) with persistent storage and configure the first administrator.
+- **Operations** — Read the [operator guides](https://ottawacloudconsulting.github.io/decant-docs/) before routing clients through the gateway. Check failure modes and data freshness for each ecosystem.
 
 ## Build from source
 
