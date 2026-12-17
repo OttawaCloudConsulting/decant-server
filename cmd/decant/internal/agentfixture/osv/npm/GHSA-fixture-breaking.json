@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-breaking",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic breaking advisory for Decant tests",
+  "database_specific": {"severity": "MEDIUM"},
+  "affected": [{"package": {"ecosystem": "npm", "name": "camelcase"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "7.0.0"}]}]}]
+}

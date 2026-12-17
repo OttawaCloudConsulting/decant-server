@@ -1,0 +1,37 @@
+name: Feature proposal
+description: Scope a change with testable outcomes.
+labels: [enhancement, needs-refinement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and desired outcome
+      description: Who is affected, what happens today and what should change?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and exclusions
+      description: List the clients and workflows covered and anything deferred.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Describe observable outcomes, including failure cases.
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: Approach, dependencies and open decisions
+      description: Link related discussions and blockers. Identify risks or new dependencies.
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification and documentation
+      description: Which tests, client checks and guide updates will demonstrate success?
+    validations:
+      required: true

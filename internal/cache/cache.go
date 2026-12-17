@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package cache owns raw upstream metadata and the artifact catalog. It fetches from each
+// repository's upstream and artifact origins, verifies an artifact before anything of it becomes
+// readable, and keeps the bytes in a blob.Store.
+package cache
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
+	"database/sql"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/OttawaCloudConsulting/decant-server/internal/adapter"
+	"github.com/OttawaCloudConsulting/decant-server/internal/cache/blob"
+	"github.com/OttawaCloudConsulting/decant-server/internal/core"
+	"github.com/OttawaCloudConsulting/decant-server/internal/store"
+)
+
+var (
+	// ErrIntegrity means an artifact's bytes did not match the checksum its metadata published,
+	// or the metadata published none. Nothing of the artifact was kept.
+	ErrIntegrity        = errors.New("cache: artifact failed verification")
+	ErrArtifactTooLarge = errors.New("cache: artifact exceeds the 4 GiB limit")
+	ErrBudget           = errors.New("cache: over the request's metadata budget")
+	// ErrNotFound means upstream answered 404 or 410, or, from Stored, that no copy is stored.
+	ErrNotFound = errors.New("cache: upstream has no such document")
+	// ErrUpstream means upstream could not be reached or failed, and no stored copy could stand in.
+	ErrUpstream = errors.New("cache: upstream failed")
+)
+
+var schema = store.Schema{Owner: "cache", Migrations: []string{`
+CREATE TABLE cache_metadata (
+	repo       TEXT    NOT NULL,
+	ref        TEXT    NOT NULL,
+	gen        INTEGER NOT NULL,
+	blob       TEXT    NOT NULL,
+	size       INTEGER NOT NULL,
+	etag       TEXT    NOT NULL,
+	modified   TEXT    NOT NULL,
+	header     TEXT    NOT NULL,
+	checked_at INTEGER NOT NULL,
+	PRIMARY KEY (repo, ref)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE cache_artifact (
+	repo           TEXT    NOT NULL,
+	key            TEXT    NOT NULL,
+	version        TEXT    NOT NULL,
+	version_digest TEXT    NOT NULL,
+	blob           TEXT    NOT NULL,
+	size           INTEGER NOT NULL,
+	integrity_alg  INTEGER NOT NULL,
+	integrity      BLOB    NOT NULL,
+	fetched_at     INTEGER NOT NULL,
+	PRIMARY KEY (repo, key)
+) STRICT, WITHOUT ROWID`,
+	`
+CREATE TABLE cache_image_parent (
+	repo       TEXT    NOT NULL,
+	image      TEXT    NOT NULL,
+	kind       INTEGER NOT NULL,
+	consumer   TEXT    NOT NULL,
+	credential_or_source TEXT NOT NULL,
+	blob       TEXT    NOT NULL,
+	manifest   TEXT    NOT NULL,
+	size       INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	PRIMARY KEY (repo, image, kind, consumer, credential_or_source, blob, manifest)
+) STRICT;
+CREATE INDEX cache_image_expiry ON cache_image_parent (expires_at)`,
+	`
+CREATE TABLE cache_catalog (
+	id TEXT PRIMARY KEY
+) STRICT;
+INSERT INTO cache_catalog VALUES (lower(hex(randomblob(32))))`,
+	`
+ALTER TABLE cache_image_parent ADD COLUMN subject TEXT NOT NULL DEFAULT '';
+ALTER TABLE cache_image_parent ADD COLUMN is_manifest INTEGER NOT NULL DEFAULT 0`,
+}}
+
+type Repo struct {
+	ID core.RepoID
+	// Upstream is the base URL that every metadata path of the repository is under, and every
+	// artifact path that is not an absolute URL.
+	Upstream *url.URL
+	// ArtifactOrigins maps a URL prefix that metadata may list an artifact under, such as
+	// https://files.pythonhosted.org/packages/, to the base URL the artifact is fetched from. A
+	// prefix matches byte for byte, with "/" appended when it lacks one, and the longest match
+	// wins.
+	ArtifactOrigins map[string]*url.URL
+}
+
+type Config struct {
+	Repos []Repo
+	Blobs blob.Store
+	// Client fetches from upstream. Its redirect policy is replaced: redirects are not followed. Nil means a client that keeps 16 idle connections per host
+	// and waits at most 30 seconds for response headers.
+	Client *http.Client
+	// TTL is how long a stored metadata document is served before a read revalidates it with a
+	// conditional GET. Zero revalidates on every read.
+	TTL time.Duration
+}
+
+type Cache struct {
+	traffic      traffic
+	db           *store.DB
+	blobs        blob.Store
+	client       *http.Client
+	ttl          time.Duration
+	repos        map[core.RepoID]*url.URL
+	origins      map[core.RepoID]map[string]*url.URL
+	docs         group[adapter.RawDocument]
+	fills        group[Entry]
+	metaBlobs    metaBlobCache
+	catalogEpoch atomic.Uint64
+}
+
+// New applies the cache's migrations to db.
+func New(ctx context.Context, db *store.DB, cfg Config) (*Cache, error) {
+	if err := db.Migrate(ctx, schema); err != nil {
+		return nil, err
+	}
+	c := &Cache{db: db, blobs: cfg.Blobs, client: cfg.Client, ttl: cfg.TTL, repos: map[core.RepoID]*url.URL{}, origins: map[core.RepoID]map[string]*url.URL{}}
+	c.traffic.since = time.Now().UTC()
+	if c.client == nil {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.MaxIdleConnsPerHost = 16
+		t.ResponseHeaderTimeout = 30 * time.Second
+		c.client = &http.Client{Transport: t}
+	}
+	client := *c.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c.client = &client
+	for _, r := range cfg.Repos {
+		c.repos[r.ID] = dir(r.Upstream)
+		c.origins[r.ID] = map[string]*url.URL{}
+		for _, prefix := range slices.Sorted(maps.Keys(r.ArtifactOrigins)) {
+			c.origins[r.ID][strings.TrimSuffix(prefix, "/")+"/"] = dir(r.ArtifactOrigins[prefix])
+		}
+	}
+	return c, nil
+}
+
+// CatalogID identifies this catalog across backup and restore.
+func (c *Cache) CatalogID(ctx context.Context) (string, error) {
+	var id string
+	err := c.db.Read(ctx, func(tx store.Tx) error {
+		return tx.QueryRow("SELECT id FROM cache_catalog").Scan(&id)
+	})
+	return id, err
+}
+
+func dir(u *url.URL) *url.URL {
+	if !strings.HasSuffix(u.Path, "/") {
+		return u.JoinPath("/")
+	}
+	d := *u
+	return &d
+}
+
+// Entry is one cached artifact. Its bytes were verified before the entry was written.
+type Entry struct {
+	Repo      core.RepoID
+	Key       core.ArtifactKey
+	Version   core.VersionRef // as Locate returned it at the first fetch
+	Blob      blob.Digest
+	Size      int64
+	Integrity core.Integrity // the checksum the bytes matched
+	Fetched   time.Time
+}
+
+// Lookup finds a cached artifact and the version recorded for it when it was first fetched.
+func (c *Cache) Lookup(ctx context.Context, repo core.RepoID, key core.ArtifactKey) (Entry, bool, error) {
+	e := Entry{Repo: repo, Key: key}
+	var found bool
+	err := c.db.Read(ctx, func(tx store.Tx) error {
+		var digest string
+		var fetched int64
+		err := tx.QueryRow(`SELECT version, version_digest, blob, size, integrity_alg, integrity, fetched_at
+			FROM cache_artifact WHERE repo = ? AND key = ?`, repo, key).
+			Scan(&e.Version.Version, &e.Version.Digest, &digest, &e.Size, &e.Integrity.Algorithm, &e.Integrity.Digest, &fetched)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		e.Fetched = time.Unix(0, fetched)
+		e.Blob, err = blob.ParseDigest(digest)
+		return err
+	})
+	if err != nil || !found {
+		return Entry{}, false, err
+	}
+	return e, true, nil
+}
+
+// Open streams a cached artifact.
+func (c *Cache) Open(ctx context.Context, e Entry) (io.ReadCloser, error) {
+	return c.blobs.Open(ctx, e.Blob)
+}
+
+// Fill fetches an uncached artifact into staging while hashing it, compares the hash with
+// at.Integrity, and only on a match commits the blob and then the catalog row. A mismatch, or a
+// checksum of HashNone, commits nothing and returns an error wrapping ErrIntegrity. Concurrent
+// calls for one key share one fetch, and a key already in the catalog is not fetched again.
+func (c *Cache) Fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey, at adapter.Located) (Entry, error) {
+	return c.fillVerified(ctx, repo, key, at, fillOptions{size: unknownSize})
+}
+
+const (
+	unknownSize            = -1
+	maxArtifactBytes int64 = 4 << 30
+)
+
+type fillOptions struct {
+	size  int64
+	chart bool
+}
+
+func (c *Cache) fillVerified(ctx context.Context, repo core.RepoID, key core.ArtifactKey, at adapter.Located, opts fillOptions) (Entry, error) {
+	h, err := hasher(at.Integrity)
+	if err != nil {
+		return Entry{}, fmt.Errorf("%w: %s %s: %v", ErrIntegrity, repo, key, err)
+	}
+	u, err := c.resolveArtifact(repo, at.Source.Path)
+	if err != nil {
+		return Entry{}, err
+	}
+	return c.fills.do(ctx, string(repo)+"\x00"+string(key), func(ctx context.Context) (Entry, error) {
+		if e, ok, err := c.Lookup(ctx, repo, key); err != nil || ok {
+			return e, err
+		}
+		return c.fill(ctx, repo, key, at, u, h, opts)
+	})
+}
+
+func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey, at adapter.Located, u *url.URL, h hash.Hash, opts fillOptions) (Entry, error) {
+	var resp *http.Response
+	var err error
+	if opts.size > maxArtifactBytes {
+		return Entry{}, ErrArtifactTooLarge
+	}
+	limit := maxArtifactBytes
+	if opts.size >= 0 {
+		limit = opts.size
+	}
+	if opts.chart {
+		resp, err = c.getChart(ctx, u)
+		limit = 16 << 20
+	} else {
+		resp, err = c.get(ctx, u, at.Source.Header, "", "")
+	}
+	if err != nil {
+		return Entry{}, fmt.Errorf("%w: %v", ErrUpstream, err)
+	}
+	defer resp.Body.Close()
+	if err := statusErr(resp, u); err != nil {
+		return Entry{}, err
+	}
+	if limit == maxArtifactBytes && resp.ContentLength > limit {
+		return Entry{}, ErrArtifactTooLarge
+	}
+	staged, err := c.blobs.Stage(ctx)
+	if err != nil {
+		return Entry{}, err
+	}
+	defer staged.Abort()
+	n, err := copyArtifact(io.MultiWriter(staged, h), resp.Body, limit)
+	if err != nil {
+		return Entry{}, fmt.Errorf("%w: GET %s: %v", ErrUpstream, u.Redacted(), err)
+	}
+	if n > maxArtifactBytes {
+		return Entry{}, ErrArtifactTooLarge
+	}
+	if opts.size >= 0 && n != opts.size {
+		return Entry{}, fmt.Errorf("%w: %s %s: expected %d bytes", ErrIntegrity, repo, key, opts.size)
+	}
+	if n > limit {
+		return Entry{}, ErrBudget
+	}
+	if got := h.Sum(nil); !bytes.Equal(got, at.Integrity.Digest) {
+		return Entry{}, fmt.Errorf("%w: %s %s: got %x, want %x", ErrIntegrity, repo, key, got, at.Integrity.Digest)
+	}
+	d, err := staged.Commit(ctx)
+	if err != nil {
+		return Entry{}, err
+	}
+	e := Entry{Repo: repo, Key: key, Version: at.Version, Blob: d, Size: n, Integrity: at.Integrity, Fetched: time.Now()}
+	err = c.db.Write(ctx, func(tx store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO cache_artifact
+			(repo, key, version, version_digest, blob, size, integrity_alg, integrity, fetched_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo, key) DO NOTHING`,
+			repo, key, e.Version.Version, e.Version.Digest, d.String(), n, e.Integrity.Algorithm, e.Integrity.Digest, e.Fetched.UnixNano())
+		return err
+	})
+	if err != nil {
+		return Entry{}, err
+	}
+	return e, nil
+}
+
+func hasher(want core.Integrity) (hash.Hash, error) {
+	var h hash.Hash
+	switch want.Algorithm {
+	case core.SHA1:
+		h = sha1.New()
+	case core.SHA256:
+		h = sha256.New()
+	case core.SHA512:
+		h = sha512.New()
+	case core.HashNone:
+		return nil, errors.New("the metadata publishes no checksum")
+	default:
+		return nil, fmt.Errorf("unknown hash algorithm %d", want.Algorithm)
+	}
+	if len(want.Digest) != h.Size() {
+		return nil, fmt.Errorf("expected digest has %d bytes, not %d", len(want.Digest), h.Size())
+	}
+	return h, nil
+}
+
+func (c *Cache) resolve(repo core.RepoID, p string) (*url.URL, error) {
+	base, ok := c.repos[repo]
+	if !ok {
+		return nil, fmt.Errorf("cache: unknown repository %q", repo)
+	}
+	return join(base, p, "the repository's upstream")
+}
+
+func (c *Cache) resolveArtifact(repo core.RepoID, p string) (*url.URL, error) {
+	for i := strings.LastIndexByte(p, '/'); i >= 0; i = strings.LastIndexByte(p[:i], '/') {
+		if base, ok := c.origins[repo][p[:i+1]]; ok {
+			return join(base, p[i+1:], "the artifact origin "+p[:i+1])
+		}
+	}
+	return c.resolve(repo, p)
+}
+
+// A dot segment is refused even when percent-encoded, because an upstream may decode %2e%2e
+// before it resolves the path.
+func join(base *url.URL, p, under string) (*url.URL, error) {
+	ref, err := url.Parse(p)
+	if err != nil {
+		return nil, fmt.Errorf("cache: upstream path %q: %w", p, err)
+	}
+	if p == "" || ref.Scheme != "" || ref.Host != "" || ref.User != nil || ref.ForceQuery || ref.RawQuery != "" ||
+		strings.Contains(p, "#") || strings.HasPrefix(ref.Path, "/") {
+		return nil, fmt.Errorf("cache: upstream path %q is not a path relative to %s", p, under)
+	}
+	for seg := range strings.SplitSeq(ref.Path, "/") {
+		if seg == "." || seg == ".." {
+			return nil, fmt.Errorf("cache: upstream path %q has a dot segment", p)
+		}
+	}
+	return base.JoinPath(ref.EscapedPath()), nil
+}
+
+// get sends a GET with the adapter's headers, made conditional on whichever validators are set.
+func (c *Cache) get(ctx context.Context, u *url.URL, h map[string][]string, etag, modified string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	for k, vs := range h {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	req.Header.Set("User-Agent", "decant")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	if modified != "" {
+		req.Header.Set("If-Modified-Since", modified)
+	}
+	return c.client.Do(req)
+}
+
+// statusErr maps every status but 200 to ErrNotFound or ErrUpstream. An upstream URL may hold
+// credentials, and errors are logged, so every error quotes u.Redacted().
+func statusErr(resp *http.Response, u *url.URL) error {
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return nil
+	case http.StatusNotFound, http.StatusGone:
+		return fmt.Errorf("%w: GET %s: %s", ErrNotFound, u.Redacted(), resp.Status)
+	}
+	return fmt.Errorf("%w: GET %s: %s", ErrUpstream, u.Redacted(), resp.Status)
+}
+
+// copyArtifact stages at most limit bytes. Count one extra byte, if present,
+// to distinguish an exact fit from a longer stream without staging the excess.
+func copyArtifact(dst io.Writer, src io.Reader, limit int64) (int64, error) {
+	n, err := copyBody(dst, io.LimitReader(src, limit))
+	if err != nil || n < limit {
+		return n, err
+	}
+	extra, err := io.CopyN(io.Discard, src, 1)
+	if err == io.EOF {
+		return n, nil
+	}
+	return n + extra, err
+}
+
+// copyBody copies an upstream body through a 256 KiB buffer. Against io.Copy's 32 KiB, it took
+// the copy, hash and write of a 45 MB tarball from 88 ms to 69 ms on the development Mac.
+func copyBody(dst io.Writer, src io.Reader) (int64, error) {
+	return io.CopyBuffer(dst, src, make([]byte, 256<<10))
+}
+
+// WaitIdle drains detached fetches after all callers have stopped.
+func (c *Cache) WaitIdle() {
+	c.docs.active.Wait()
+	c.fills.active.Wait()
+}
+
+// CatalogEpoch rises whenever ClearCatalog wipes stored metadata rows.
+func (c *Cache) CatalogEpoch() uint64 {
+	return c.catalogEpoch.Load()
+}
+
+// ClearCatalog removes references but keeps the catalog binding. The desktop
+// gateway and scanner must be paused and all detached fetches drained.
+func (c *Cache) ClearCatalog(ctx context.Context, clearScans func(store.Tx) error) error {
+	err := c.db.Write(ctx, func(tx store.Tx) error {
+		for _, query := range []string{"DELETE FROM cache_image_parent", "DELETE FROM cache_artifact", "DELETE FROM cache_metadata"} {
+			if _, err := tx.Exec(query); err != nil {
+				return err
+			}
+		}
+		if clearScans != nil {
+			return clearScans(tx)
+		}
+		return nil
+	})
+	if err == nil {
+		c.metaBlobs.clear()
+		c.catalogEpoch.Add(1)
+	}
+	return err
+}

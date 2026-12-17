@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: go
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Queue pushes before checks start so a faster build cannot overtake an earlier merge.
+concurrency:
+  group: go-${{ github.event_name == 'push' && 'image-release' || github.run_id }}
+  queue: max
+
+jobs:
+  verify:
+    if: ${{ !github.event.deleted }}
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+
+  publish:
+    if: >-
+      !cancelled() &&
+      github.event_name == 'push' &&
+      !github.event.deleted &&
+      needs.verify.outputs.preflight_ok == 'true' &&
+      needs.verify.result == 'success'
+    needs: [verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Cache Docker BuildKit layers
+        id: buildx-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-export
+          key: buildx-linux-amd64-${{ hashFiles('Dockerfile', 'go.mod', 'go.sum', 'scripts/image/licences.sh') }}
+          restore-keys: |
+            buildx-linux-amd64-
+
+      - name: Stage previous layers for import
+        if: steps.buildx-cache.outputs.cache-matched-key != ''
+        run: mv "$RUNNER_TEMP/buildx-export" "$RUNNER_TEMP/buildx-cache"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
+
+      - run: scripts/image/test-version.sh
+      - run: scripts/image/test-release.sh
+      - name: Publish the tested image and verify the registry digest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DECANT_DOCKER_CACHE_DIR: ${{ runner.temp }}/buildx-cache
+          DECANT_DOCKER_CACHE_TO: ${{ steps.buildx-cache.outputs.cache-hit != 'true' && format('{0}/buildx-export', runner.temp) || '' }}
+        run: scripts/image/publish.sh
+
+      - name: Save verified Docker layers
+        if: steps.buildx-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-export
+          key: ${{ steps.buildx-cache.outputs.cache-primary-key }}

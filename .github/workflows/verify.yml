@@ -1,0 +1,285 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: verify
+
+on:
+  workflow_call:
+    outputs:
+      preflight_ok:
+        description: True when preflight (secrets, planning, and conditional UI checks) succeeded
+        value: ${{ jobs.preflight.outputs.ok }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs on every non-deleted PR and push on ubuntu-slim ($0.002/min):
+  # 1. Always runs the compensating gitleaks secret scan over the event's commits.
+  # 2. Computes path-scoped check plans and (on main pushes) verifies whether an identical-tree
+  #    same-repo PR run already passed all required checks within 24h.
+  # 3. Runs the web console checks inline when UI files changed and were not already PR-verified.
+  preflight:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      ok: ${{ steps.verified.outputs.ok }}
+      run_go: ${{ steps.plan.outputs.run_go }}
+      go_full: ${{ steps.plan.outputs.go_full }}
+      go_force_uncached: ${{ steps.plan.outputs.go_force_uncached }}
+      run_image: ${{ steps.plan.outputs.run_image }}
+      run_desktop: ${{ steps.plan.outputs.run_desktop }}
+      base_ref: ${{ steps.plan.outputs.base_ref }}
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      # gitleaks_8.30.1_linux_x64.tar.gz in the release's gitleaks_8.30.1_checksums.txt.
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: install gitleaks
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $archive" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      - name: gitleaks over the event's commits
+        env:
+          PRE_COMMIT_FROM_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          PRE_COMMIT_TO_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: bash scripts/hooks/gitleaks-pushed.sh
+
+      - name: Plan verification checks
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/ci/plan.py
+
+      - name: Setup Node for UI checks
+        if: steps.plan.outputs.run_ui == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: UI install
+        if: steps.plan.outputs.run_ui == 'true'
+        working-directory: web
+        run: npm ci --ignore-scripts
+
+      - name: UI licences of every lockfile entry, on every platform
+        if: steps.plan.outputs.run_ui == 'true'
+        working-directory: web
+        run: node licences.mjs
+
+      - name: UI npm audit
+        if: steps.plan.outputs.run_ui == 'true'
+        working-directory: web
+        run: npm audit --audit-level=high && npm audit signatures
+
+      - name: UI typecheck
+        if: steps.plan.outputs.run_ui == 'true'
+        working-directory: web
+        run: npm run typecheck
+
+      - name: UI unit tests
+        if: steps.plan.outputs.run_ui == 'true'
+        working-directory: web
+        run: npm test
+
+      - name: UI build
+        if: steps.plan.outputs.run_ui == 'true'
+        working-directory: web
+        run: npm run build
+
+      - name: UI committed build matches its source
+        if: steps.plan.outputs.run_ui == 'true'
+        working-directory: web
+        run: |
+          git add --intent-to-add -- ../internal/ui/dist
+          git diff --exit-code -- ../internal/ui/dist
+
+      - name: Mark preflight verified
+        id: verified
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+
+  # Go static checks, selective or full -race tests, govulncheck, and go-licenses (main module
+  # and scripts/oidc-diff). Runs on ubuntu-latest (full VM, 2 vCPU, $0.006/min): container-backed
+  # ubuntu-slim triggers /tmp device checks in cache reclaim tests and approaches its 15m cap.
+  #
+  # Decision 3 of the sixth slice: a licence off ALLOWED is admitted only by an --ignore entry
+  # whose comment names the written approval. decant's own packages are ignored because they are
+  # under AGPL-3.0-or-later, while ALLOWED lists dependency licences.
+  test:
+    needs: [preflight]
+    if: needs.preflight.outputs.run_go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Locate Go caches
+        id: goenv
+        run: |
+          {
+            echo "gocache=$(go env GOCACHE)"
+            echo "gomodcache=$(go env GOMODCACHE)"
+            echo "gobin=$(go env GOPATH)/bin"
+          } >> "$GITHUB_OUTPUT"
+
+      # Save only on main. Caches written by PRs are private to the PR
+      # and can evict the shared Go and Docker layers.
+      - name: Restore Go dependencies, pinned tools and build cache
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.goenv.outputs.gomodcache }}
+            ${{ steps.goenv.outputs.gobin }}
+            ${{ steps.goenv.outputs.gocache }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/oidc-diff/go.*', 'scripts/ci/run-go-checks.sh', '.github/workflows/verify.yml') }}
+
+      - name: Test the CI planner on full runs
+        if: needs.preflight.outputs.go_force_uncached == 'true'
+        run: python3 -B -m unittest scripts/ci/test_ci.py
+
+      - name: Run Go checks and tests
+        env:
+          BASE_REF: ${{ needs.preflight.outputs.base_ref }}
+          GO_FULL: ${{ needs.preflight.outputs.go_full }}
+          GO_FORCE_UNCACHED: ${{ needs.preflight.outputs.go_force_uncached }}
+          ALLOWED: MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,Unlicense,CC0-1.0,blessing
+          GOVULNCHECK_VERSION: v1.11.0
+          GO_LICENSES_VERSION: v2.0.1
+        run: bash scripts/ci/run-go-checks.sh
+
+      - name: Save shared Go cache
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.goenv.outputs.gomodcache }}
+            ${{ steps.goenv.outputs.gobin }}
+            ${{ steps.goenv.outputs.gocache }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  desktop:
+    needs: [preflight]
+    if: needs.preflight.outputs.run_desktop == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Locate Go caches
+        id: goenv
+        run: |
+          {
+            echo "gocache=$(go env GOCACHE)"
+            echo "gomodcache=$(go env GOMODCACHE)"
+            echo "gobin=$(go env GOPATH)/bin"
+          } >> "$GITHUB_OUTPUT"
+
+      # Save only on main. Caches written by PRs are private to the PR
+      # and can evict the shared Go and Docker layers.
+      - name: Restore Go dependencies, pinned tools and build cache
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.goenv.outputs.gomodcache }}
+            ${{ steps.goenv.outputs.gobin }}
+            ${{ steps.goenv.outputs.gocache }}
+          key: go-desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/workflows/verify.yml') }}
+
+      - name: Build and verify the universal app
+        run: scripts/desktop/build-macos.sh
+
+      - name: Check the desktop entry point and dependencies
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+          CGO_LDFLAGS: -framework UniformTypeIdentifiers
+          ALLOWED: MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,Unlicense,CC0-1.0,blessing
+          GO_FORCE_UNCACHED: ${{ needs.preflight.outputs.go_force_uncached }}
+        run: |
+          gobin="$(go env GOPATH)/bin"
+          export PATH="$gobin:$PATH"
+          go vet -tags desktop,production ./cmd/decant
+          test_args=(-race -tags "desktop,production")
+          if [[ ${GO_FORCE_UNCACHED:-false} == true ]]; then
+            test_args+=(-count=1)
+          fi
+          go test "${test_args[@]}" ./cmd/decant ./internal/cache/blob/fs ./internal/ui ./internal/findings/scan ./internal/update
+          if ! command -v govulncheck >/dev/null 2>&1; then
+            go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          fi
+          govulncheck -tags desktop,production ./cmd/decant
+          if ! command -v go-licenses >/dev/null 2>&1; then
+            go install github.com/google/go-licenses/v2@v2.0.1
+          fi
+          GOFLAGS=-tags=desktop,production go-licenses check ./cmd/decant --allowed_licenses="$ALLOWED" --ignore github.com/OttawaCloudConsulting/decant-server
+
+      - name: Save shared Go cache
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.goenv.outputs.gomodcache }}
+            ${{ steps.goenv.outputs.gobin }}
+            ${{ steps.goenv.outputs.gocache }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  image:
+    needs: [preflight]
+    if: github.event_name == 'pull_request' && needs.preflight.outputs.run_image == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore Docker BuildKit cache
+        id: buildx-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-export
+          key: buildx-linux-amd64-${{ hashFiles('Dockerfile', 'go.mod', 'go.sum', 'scripts/image/licences.sh') }}
+          restore-keys: |
+            buildx-linux-amd64-
+
+      - name: Set up Docker Buildx
+        if: steps.buildx-cache.outputs.cache-matched-key != ''
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
+
+      - run: scripts/image/test-version.sh
+      - run: scripts/image/test-release.sh
+      - name: Build and smoke-test PR image
+        env:
+          DECANT_DOCKER_CACHE_DIR: ${{ runner.temp }}/buildx-export
+        run: scripts/image/build.sh v0.0.0-pr.${{ github.event.number }} decant:pr

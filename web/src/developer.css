@@ -1,0 +1,123 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+:root {
+  --sev-critical: #a1260d;
+  --sev-high: #c4560f;
+  --sev-medium: #875003;
+  --sev-low: #244ec2;
+  --sev-unrated: #50617a;
+  --sev-none: #116847;
+}
+:root[data-theme="dark"] {
+  --sev-critical: #ff9494;
+  --sev-high: #ffb26b;
+  --sev-medium: #ffd070;
+  --sev-low: #aac5ff;
+  --sev-unrated: #b0c0da;
+  --sev-none: #65dfa8;
+}
+.developer .heading { justify-content: space-between }
+.developer fieldset { margin: 0; padding: .8rem 1rem 1rem; min-width: 0; border: 1px solid var(--line); border-radius: .8rem }
+.developer fieldset:disabled { opacity: .55 }
+.developer legend { padding: 0 .3rem; font-weight: 600 }
+.developer small { color: var(--muted); font-size: .9rem }
+.developer .choices { display: grid; gap: .55rem }
+.developer .choices label { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; font-weight: 500 }
+.developer .choices input { width: auto; margin: 0 }
+.developer .chart { display: grid; gap: .75rem; margin: 0 }
+.developer .chart figcaption strong { font-size: 1.25rem }
+.developer .chart ul { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none }
+.developer .chart :is(li:not(:has(button)), button) { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 5.5rem; align-items: center; gap: .75rem }
+.developer .chart .count { text-align: right }
+.developer .chart progress { appearance: none; width: 100%; height: .8rem; border: 0; border-radius: 3px; background: var(--canvas); color: var(--bar) }
+.developer .chart progress::-webkit-progress-bar { background: var(--canvas); border-radius: 3px }
+.developer .chart progress::-webkit-progress-value { background: var(--bar); border-radius: 3px }
+.developer .chart progress::-moz-progress-bar { background: var(--bar); border-radius: 3px }
+.developer .chart [data-severity="critical"] { --bar: var(--sev-critical) }
+.developer .chart [data-severity="high"] { --bar: var(--sev-high) }
+.developer .chart [data-severity="medium"] { --bar: var(--sev-medium) }
+.developer .chart [data-severity="low"] { --bar: var(--sev-low) }
+.developer .chart [data-severity="unrated"] { --bar: var(--sev-unrated) }
+.developer .chart [data-severity="none"] { --bar: var(--sev-none) }
+.developer .severity.critical { color: var(--sev-critical) }
+.developer .severity.high { color: var(--sev-high) }
+.developer .severity.unrated { color: var(--sev-unrated) }
+.developer .severity.none { color: var(--sev-none) }
+.developer .credit { color: var(--muted); font-size: .9rem }
+.developer .filters { align-items: end }
+.developer .filters label { flex: 1 1 14rem }
+.developer .pager { justify-content: flex-end }
+.developer .table-scroll { overflow-x: auto; background: var(--paper); box-shadow: var(--shadow); border-radius: var(--round) }
+.developer .table-scroll table { width: 100%; min-width: 56rem; border-collapse: collapse; font-size: .93rem }
+.developer .table-scroll :is(th, td) { padding: .6rem .75rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line) }
+.developer .table-scroll thead th { background: var(--canvas); color: var(--muted); font-size: .85rem; white-space: nowrap }
+.developer .table-scroll tbody th { font-weight: 500 }
+.developer .table-scroll tbody tr:last-child > * { border-bottom: 0 }
+.developer .table-scroll :is(th, td) small { display: block }
+.developer .table-scroll .severity { white-space: nowrap }
+.developer .table-scroll .number { text-align: right }
+.developer .findings { display: grid; gap: .45rem; min-width: 15rem; margin: 0; padding: 0; list-style: none }
+.developer .findings .summary { display: block; color: var(--muted) }
+.developer .effect-block { color: var(--danger) }
+.developer .effect-warn { color: var(--warn) }
+.developer .effect-allow { color: var(--ok) }
+.developer .skipped { display: grid; gap: .35rem; margin: 0; padding-left: 1.1rem }
+.developer .state { font-weight: 600 }
+.developer .state.active { color: var(--ok) }
+.developer .state.expired { color: var(--warn) }
+.developer .state.revoked { color: var(--muted) }
+.developer button.danger { color: var(--danger); border-color: var(--danger) }
+.developer .secret { border-color: var(--ok); box-shadow: inset 4px 0 0 var(--ok) }
+.developer .secret input { flex: 1 1 18rem; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace }
+.developer .snippet .line small { margin-right: auto }
+.developer .snippet pre { margin: 0; padding: .85rem 1rem; overflow-x: auto; background: var(--canvas); border: 1px solid var(--line); border-radius: .8rem; font-size: .85rem; line-height: 1.45 }
+@media (max-width: 680px) {
+  .developer .chart :is(li:not(:has(button)), button) { grid-template-columns: 5.25rem minmax(0, 1fr) 4.25rem; gap: .5rem }
+  .developer .filters label { flex-basis: 100% }
+}
+.developer .chart button {
+  width: 100%; padding: 0; text-align: left; border: 0; font-weight: 400; background: transparent; color: inherit;
+}
+.developer .chart button[aria-pressed="true"] .severity { box-shadow: 0 0 0 2px var(--bar); font-weight: 650 }
+.developer .chart button[aria-pressed="true"] .count { color: var(--bar); font-weight: 700 }
+.developer .pulled-filters { align-items: end; gap: 1rem }
+.developer .package-search { position: relative; display: grid; gap: .4rem; flex: 1 1 18rem; min-width: 0 }
+.developer .package-search ul {
+  position: absolute; z-index: 1; top: 100%; left: 0; right: 0; max-height: 16rem; overflow-y: auto;
+  list-style: none; margin: .25rem 0 0; padding: .25rem; border: 1px solid var(--line); border-radius: .8rem;
+  background: var(--paper); box-shadow: 0 5px 14px #0002;
+}
+.developer .package-search li { padding: .4rem .6rem; border-radius: 4px; cursor: pointer; font-family: monospace }
+.developer .package-search li:is(:hover, [aria-selected="true"]) { color: var(--accent); background: var(--selected) }
+.developer .report-choices { display: flex; flex-wrap: wrap; gap: .4rem; border: 0; padding: 0 }
+.developer .report-choices legend { padding: 0; margin-bottom: .4rem }
+.developer .report-choices label {
+  display: flex; flex: none; min-width: 0; align-items: center; gap: .35rem; cursor: pointer;
+  background: var(--paper); border: 1px solid var(--line); border-radius: .8rem; padding: .55rem .45rem; font-weight: 500;
+}
+.developer .report-choices input { margin: 0; width: auto; accent-color: var(--button) }
+.developer .report-choices label:hover, .developer .report-choices label:has(:checked) { border-color: var(--accent); background: var(--selected) }
+.developer .report-choices .severity { padding: .06rem .25rem }
+.developer .pager[hidden] { display: none }
+.developer .table-scroll thead th:has(.column-tools) { padding: .2rem .4rem }
+.developer .column-tools { display: flex; align-items: center }
+.developer .column-tools > button { padding: .4rem .35rem; background: transparent; color: inherit; border-color: transparent }
+.developer [data-sort] { flex: 1; text-align: left }
+.developer [data-sort]::after { content: "↕"; margin-left: .35rem; font-weight: 400 }
+.developer [aria-sort] [data-sort], .developer .column-tools .active { color: var(--accent); background: var(--selected) }
+.developer [aria-sort="ascending"] [data-sort]::after { content: "↑" }
+.developer [aria-sort="descending"] [data-sort]::after { content: "↓" }
+.developer [popovertarget]::before {
+  content: ""; display: block; width: .95rem; height: .95rem; background: currentColor;
+  clip-path: polygon(0 10%, 100% 10%, 60% 53%, 60% 82%, 40% 94%, 40% 53%);
+}
+.developer .column-filter {
+  border: 1px solid var(--line); border-radius: 8px; padding: .8rem; color: var(--ink); background: var(--paper);
+  box-shadow: 0 6px 20px #0002; width: min(19rem, 95vw); white-space: normal; font: 1rem/1.5 system-ui, sans-serif;
+}
+@supports (position-area: bottom) {
+  .developer .column-filter {
+    inset: auto; margin: .25rem 0; position-area: bottom span-right; position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline, bottom, top;
+  }
+}
+.developer .column-filter .package-search ul { position: static; box-shadow: none }

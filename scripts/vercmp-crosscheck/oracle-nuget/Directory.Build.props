@@ -1,0 +1,7 @@
+<!-- Keeps bin and obj out of the source tree, under the repository's ignored data directory. -->
+<Project>
+  <PropertyGroup>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)../../../data/vercmp-crosscheck/dotnet/artifacts</ArtifactsPath>
+  </PropertyGroup>
+</Project>

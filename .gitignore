@@ -1,0 +1,42 @@
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Go build output
+/bin/
+/dist/
+/decant
+*.exe
+*.test
+*.out
+coverage.*
+/vendor/
+
+# TypeScript UI
+node_modules/
+.npm/
+*.tsbuildinfo
+
+# Local runtime data: SQLite database, blob cache, advisory downloads
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+/data/
+/cache/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+config.local.*
+
+# Claude Code local settings
+.claude/settings.local.json

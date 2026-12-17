@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-critical",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic critical advisory for Decant tests",
+  "database_specific": {"severity": "CRITICAL"},
+  "affected": [{"package": {"ecosystem": "npm", "name": "picocolors"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.1.1"}]}]}]
+}

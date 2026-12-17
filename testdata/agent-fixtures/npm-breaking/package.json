@@ -1,0 +1,10 @@
+{
+  "name": "npm-breaking",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"require('node:assert').equal(require('camelcase')('two words'),'twoWords')\""
+  },
+  "dependencies": {
+    "camelcase": "6.3.0"
+  }
+}

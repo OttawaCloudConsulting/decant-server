@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package cache
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/OttawaCloudConsulting/decant-server/internal/adapter"
+	"github.com/OttawaCloudConsulting/decant-server/internal/cache/blob"
+	"github.com/OttawaCloudConsulting/decant-server/internal/core"
+	"github.com/OttawaCloudConsulting/decant-server/internal/store"
+)
+
+// Budget bounds the raw metadata one request may read.
+type Budget struct {
+	Docs     int
+	DocBytes int64
+}
+
+// DefaultBudget fits the full renovate packument, 77 MB in December 2026, under its byte cap.
+var DefaultBudget = Budget{Docs: 4, DocBytes: 128 << 20}
+
+// Source returns the MetadataSource handed to adapters for one request. Each Read returns the
+// stored document, revalidated upstream once it is older than the TTL, and serves the stored copy
+// when upstream fails. Concurrent reads of one document share one load. The returned Body and
+// Header are shared between those readers and must not be modified.
+func (c *Cache) Source(repo core.RepoID, b Budget) adapter.MetadataSource {
+	return &source{c: c, repo: repo, budget: b, ttl: c.ttl}
+}
+
+// Revalidate is Source for a caller that knows the stored copy may be out of date, such as one
+// that looked for a version the copy does not list. Each Read sends the conditional GET whatever
+// the TTL, and still serves the stored copy when upstream fails.
+func (c *Cache) Revalidate(repo core.RepoID, b Budget) adapter.MetadataSource {
+	return &source{c: c, repo: repo, budget: b}
+}
+
+// Stored is Source for a caller that must not reach upstream, such as the advisory feed. Each
+// Read serves the stored copy whatever its age, and a document that is not stored is ErrNotFound.
+func (c *Cache) Stored(repo core.RepoID, b Budget) adapter.MetadataSource {
+	return &stored{c: c, repo: repo, budget: b}
+}
+
+// StoredRefs lists the upstream refs of the metadata documents stored for repo, ordered by path
+// and then headers.
+func (c *Cache) StoredRefs(ctx context.Context, repo core.RepoID) ([]core.UpstreamRef, error) {
+	var refs []core.UpstreamRef
+	err := c.db.Read(ctx, func(tx store.Tx) error {
+		rows, err := tx.Query(`SELECT ref FROM cache_metadata WHERE repo = ? ORDER BY ref`, repo)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				return err
+			}
+			refs = append(refs, parseRefKey(key))
+		}
+		return rows.Err()
+	})
+	return refs, err
+}
+
+type source struct {
+	c      *Cache
+	repo   core.RepoID
+	budget Budget
+	// ttl is how old a stored copy may be and still be served without a conditional GET.
+	ttl   time.Duration
+	reads atomic.Int64
+}
+
+func (s *source) Read(ctx context.Context, ref core.UpstreamRef) (adapter.RawDocument, error) {
+	if n := s.reads.Add(1); n > int64(s.budget.Docs) {
+		return adapter.RawDocument{}, fmt.Errorf("%w: read %d of %d documents", ErrBudget, n, s.budget.Docs)
+	}
+	u, err := s.c.resolve(s.repo, ref.Path)
+	if err != nil {
+		return adapter.RawDocument{}, err
+	}
+	key := refKey(ref)
+	limit := s.budget.DocBytes
+	if s.ttl > 0 {
+		m, stored, err := s.c.metadata(ctx, s.repo, key)
+		if err != nil {
+			return adapter.RawDocument{}, err
+		}
+		if stored && time.Since(m.checked) < s.ttl {
+			if m.size > limit {
+				return adapter.RawDocument{}, fmt.Errorf("%w: document of %d bytes, cap %d", ErrBudget, m.size, limit)
+			}
+			if body, ok := s.c.metaBlobs.get(m.blob); ok {
+				return adapter.RawDocument{Header: m.header, Body: body, Gen: m.gen, Digest: [32]byte(m.blob)}, nil
+			}
+			return s.c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", s.repo, limit, s.ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
+				return s.c.load(ctx, m, limit)
+			})
+		}
+		return s.c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", s.repo, limit, s.ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
+			return s.c.fetchAndSave(ctx, s.repo, key, u, ref.Header, limit, m, stored)
+		})
+	}
+	return s.c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", s.repo, limit, s.ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
+		return s.c.read(ctx, s.repo, key, u, ref.Header, limit, s.ttl)
+	})
+}
+
+// refKey names a document by its path and the request headers that select it, such as the
+// Accept header that picks npm's abbreviated packument.
+func refKey(ref core.UpstreamRef) string {
+	if len(ref.Header) == 0 {
+		return ref.Path
+	}
+	if len(ref.Header) == 1 {
+		for k, vs := range ref.Header {
+			if len(vs) == 1 {
+				return ref.Path + "\n" + http.CanonicalHeaderKey(k) + ": " + vs[0]
+			}
+			return ref.Path + "\n" + http.CanonicalHeaderKey(k) + ": " + strings.Join(vs, ", ")
+		}
+	}
+	lines := make([]string, 1, 1+len(ref.Header))
+	lines[0] = ref.Path
+	for k, vs := range ref.Header {
+		lines = append(lines, http.CanonicalHeaderKey(k)+": "+strings.Join(vs, ", "))
+	}
+	slices.Sort(lines[1:])
+	return strings.Join(lines, "\n")
+}
+
+// parseRefKey inverts refKey: refKey(parseRefKey(k)) == k. A header that refKey joined from
+// several values comes back as one value.
+func parseRefKey(key string) core.UpstreamRef {
+	path, headers, _ := strings.Cut(key, "\n")
+	ref := core.UpstreamRef{Path: path}
+	if headers == "" {
+		return ref
+	}
+	ref.Header = map[string][]string{}
+	for line := range strings.SplitSeq(headers, "\n") {
+		k, v, _ := strings.Cut(line, ": ")
+		ref.Header[k] = []string{v}
+	}
+	return ref
+}
+
+type stored struct {
+	c      *Cache
+	repo   core.RepoID
+	budget Budget
+	reads  atomic.Int64
+}
+
+func (s *stored) Read(ctx context.Context, ref core.UpstreamRef) (adapter.RawDocument, error) {
+	if n := s.reads.Add(1); n > int64(s.budget.Docs) {
+		return adapter.RawDocument{}, fmt.Errorf("%w: read %d of %d documents", ErrBudget, n, s.budget.Docs)
+	}
+	m, ok, err := s.c.metadata(ctx, s.repo, refKey(ref))
+	if err != nil {
+		return adapter.RawDocument{}, err
+	}
+	if !ok {
+		return adapter.RawDocument{}, fmt.Errorf("%w: %s is not stored", ErrNotFound, ref.Path)
+	}
+	return s.c.load(ctx, m, s.budget.DocBytes)
+}
+
+type metadataRow struct {
+	gen            uint64
+	blob           blob.Digest
+	size           int64
+	etag, modified string
+	header         map[string][]string
+	checked        time.Time
+}
+
+func (c *Cache) read(ctx context.Context, repo core.RepoID, key string, u *url.URL, h map[string][]string, limit int64, ttl time.Duration) (adapter.RawDocument, error) {
+	m, stored, err := c.metadata(ctx, repo, key)
+	if err != nil {
+		return adapter.RawDocument{}, err
+	}
+	if stored && time.Since(m.checked) < ttl {
+		return c.load(ctx, m, limit)
+	}
+	return c.fetchAndSave(ctx, repo, key, u, h, limit, m, stored)
+}
+
+func (c *Cache) fetchAndSave(ctx context.Context, repo core.RepoID, key string, u *url.URL, h map[string][]string, limit int64, m metadataRow, stored bool) (adapter.RawDocument, error) {
+	resp, err := c.get(ctx, u, h, m.etag, m.modified)
+	if err != nil {
+		return c.stale(ctx, m, stored, limit, fmt.Errorf("%w: %v", ErrUpstream, err))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && stored {
+		// With a zero TTL nothing reads the check time, so only a new ETag is worth a write.
+		etag := resp.Header.Get("ETag")
+		if c.ttl > 0 || (etag != "" && etag != m.etag) {
+			if err := c.revalidated(ctx, repo, key, etag); err != nil {
+				return adapter.RawDocument{}, err
+			}
+		}
+		return c.load(ctx, m, limit)
+	}
+	if err := statusErr(resp, u); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return adapter.RawDocument{}, err
+		}
+		return c.stale(ctx, m, stored, limit, err)
+	}
+	doc, err := c.save(ctx, repo, key, resp, limit)
+	if errors.Is(err, ErrUpstream) {
+		return c.stale(ctx, m, stored, limit, err)
+	}
+	return doc, err
+}
+
+// stale serves the stored copy in place of an upstream failure.
+func (c *Cache) stale(ctx context.Context, m metadataRow, stored bool, limit int64, failure error) (adapter.RawDocument, error) {
+	if !stored {
+		return adapter.RawDocument{}, failure
+	}
+	return c.load(ctx, m, limit)
+}
+
+func (c *Cache) metadata(ctx context.Context, repo core.RepoID, key string) (metadataRow, bool, error) {
+	var m metadataRow
+	var found bool
+	err := c.db.Read(ctx, func(tx store.Tx) error {
+		var digest, header string
+		var checked int64
+		err := tx.QueryRow(`SELECT gen, blob, size, etag, modified, header, checked_at
+			FROM cache_metadata WHERE repo = ? AND ref = ?`, repo, key).
+			Scan(&m.gen, &digest, &m.size, &m.etag, &m.modified, &header, &checked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		m.checked = time.Unix(0, checked)
+		if m.blob, err = blob.ParseDigest(digest); err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(header), &m.header)
+	})
+	return m, found, err
+}
+
+func (c *Cache) load(ctx context.Context, m metadataRow, limit int64) (adapter.RawDocument, error) {
+	if m.size > limit {
+		return adapter.RawDocument{}, fmt.Errorf("%w: document of %d bytes, cap %d", ErrBudget, m.size, limit)
+	}
+	if body, ok := c.metaBlobs.get(m.blob); ok {
+		return adapter.RawDocument{Header: m.header, Body: body, Gen: m.gen, Digest: [32]byte(m.blob)}, nil
+	}
+	r, err := c.blobs.Open(ctx, m.blob)
+	if err != nil {
+		return adapter.RawDocument{}, err
+	}
+	defer r.Close()
+	body := make([]byte, m.size)
+	if _, err := io.ReadFull(r, body); err != nil {
+		return adapter.RawDocument{}, fmt.Errorf("cache: metadata blob %s: %w", m.blob, err)
+	}
+	c.metaBlobs.put(m.blob, body)
+	return adapter.RawDocument{Header: m.header, Body: body, Gen: m.gen, Digest: [32]byte(m.blob)}, nil
+}
+
+func (c *Cache) revalidated(ctx context.Context, repo core.RepoID, key, etag string) error {
+	return c.db.Write(ctx, func(tx store.Tx) error {
+		_, err := tx.Exec(`UPDATE cache_metadata SET checked_at = ?, etag = iif(? = '', etag, ?)
+			WHERE repo = ? AND ref = ?`, time.Now().UnixNano(), etag, etag, repo, key)
+		return err
+	})
+}
+
+// save keeps a 200 response as the document's new copy. The generation goes up only when the
+// bytes differ from the copy it replaces.
+func (c *Cache) save(ctx context.Context, repo core.RepoID, key string, resp *http.Response, limit int64) (adapter.RawDocument, error) {
+	staged, err := c.blobs.Stage(ctx)
+	if err != nil {
+		return adapter.RawDocument{}, err
+	}
+	defer staged.Abort()
+	// Content-Length is the upstream's claim. Set aside at most 1 MiB on it, so an upstream that
+	// sends a large one and then stalls holds no more; the buffer grows as the bytes arrive.
+	var body bytes.Buffer
+	if resp.ContentLength > 0 && resp.ContentLength <= limit {
+		body.Grow(int(min(resp.ContentLength, 1<<20)))
+	}
+	n, err := copyBody(io.MultiWriter(staged, &body), io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return adapter.RawDocument{}, fmt.Errorf("%w: GET %s: %v", ErrUpstream, resp.Request.URL.Redacted(), err)
+	}
+	if n > limit {
+		return adapter.RawDocument{}, fmt.Errorf("%w: %s is over the %d byte cap", ErrBudget, resp.Request.URL.Redacted(), limit)
+	}
+	d, err := staged.Commit(ctx)
+	if err != nil {
+		return adapter.RawDocument{}, err
+	}
+	header, err := json.Marshal(resp.Header)
+	if err != nil {
+		return adapter.RawDocument{}, err
+	}
+	var gen uint64
+	err = c.db.Write(ctx, func(tx store.Tx) error {
+		var old string
+		err := tx.QueryRow(`SELECT gen, blob FROM cache_metadata WHERE repo = ? AND ref = ?`, repo, key).Scan(&gen, &old)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			gen = 1
+		case err != nil:
+			return err
+		case old != d.String():
+			gen++
+		}
+		_, err = tx.Exec(`INSERT INTO cache_metadata (repo, ref, gen, blob, size, etag, modified, header, checked_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (repo, ref) DO UPDATE SET gen = excluded.gen, blob = excluded.blob, size = excluded.size,
+				etag = excluded.etag, modified = excluded.modified, header = excluded.header, checked_at = excluded.checked_at`,
+			repo, key, gen, d.String(), n, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"), string(header), time.Now().UnixNano())
+		return err
+	})
+	if err != nil {
+		return adapter.RawDocument{}, err
+	}
+	b := body.Bytes()
+	c.metaBlobs.put(d, b)
+	return adapter.RawDocument{Header: resp.Header, Body: b, Gen: gen, Digest: [32]byte(d)}, nil
+}
+
+const (
+	metaBlobCacheMaxBytes = 64 << 20
+	metaBlobCacheMaxEntry = 16 << 20
+)
+
+type metaBlobEntry struct {
+	key  blob.Digest
+	body []byte
+	prev *metaBlobEntry
+	next *metaBlobEntry
+}
+
+// metaBlobCache is a bounded LRU of immutable content-addressed metadata blobs.
+// Returned slices are read-only and shared across callers per MetadataSource's contract.
+type metaBlobCache struct {
+	mu    sync.Mutex
+	items map[blob.Digest]*metaBlobEntry
+	head  *metaBlobEntry
+	tail  *metaBlobEntry
+	size  int64
+}
+
+func (mc *metaBlobCache) get(d blob.Digest) ([]byte, bool) {
+	mc.mu.Lock()
+	e, ok := mc.items[d]
+	if ok && e != mc.head {
+		mc.unlink(e)
+		mc.pushFront(e)
+	}
+	mc.mu.Unlock()
+	if !ok {
+		return nil, false
+	}
+	return e.body, true
+}
+
+func (mc *metaBlobCache) put(d blob.Digest, body []byte) {
+	n := int64(len(body))
+	if n > metaBlobCacheMaxEntry {
+		return
+	}
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	if mc.items == nil {
+		mc.items = make(map[blob.Digest]*metaBlobEntry, 64)
+	}
+	if e, ok := mc.items[d]; ok {
+		if e != mc.head {
+			mc.unlink(e)
+			mc.pushFront(e)
+		}
+		return
+	}
+	for mc.size+n > metaBlobCacheMaxBytes && mc.tail != nil {
+		old := mc.tail
+		mc.unlink(old)
+		delete(mc.items, old.key)
+		mc.size -= int64(len(old.body))
+	}
+	e := &metaBlobEntry{key: d, body: body}
+	mc.items[d] = e
+	mc.pushFront(e)
+	mc.size += n
+}
+
+func (mc *metaBlobCache) unlink(e *metaBlobEntry) {
+	if e.prev != nil {
+		e.prev.next = e.next
+	} else {
+		mc.head = e.next
+	}
+	if e.next != nil {
+		e.next.prev = e.prev
+	} else {
+		mc.tail = e.prev
+	}
+	e.prev, e.next = nil, nil
+}
+
+func (mc *metaBlobCache) clear() {
+	mc.mu.Lock()
+	clear(mc.items)
+	mc.head, mc.tail = nil, nil
+	mc.size = 0
+	mc.mu.Unlock()
+}
+
+func (mc *metaBlobCache) pushFront(e *metaBlobEntry) {
+	e.prev = nil
+	e.next = mc.head
+	if mc.head != nil {
+		mc.head.prev = e
+	} else {
+		mc.tail = e
+	}
+	mc.head = e
+}

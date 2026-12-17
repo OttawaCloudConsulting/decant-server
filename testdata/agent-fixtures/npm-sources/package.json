@@ -1,0 +1,12 @@
+{
+  "name": "npm-sources",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"require('node:assert').equal(require('picocolors').createColors(false).red('ok'),'ok')\""
+  },
+  "dependencies": {
+    "picocolors": "1.1.0",
+    "local": "file:./local",
+    "is-plain-obj": "git+https://github.com/sindresorhus/is-plain-obj.git#3b33a59bd31fdee17acebeb0f9e39b6eca007719"
+  }
+}

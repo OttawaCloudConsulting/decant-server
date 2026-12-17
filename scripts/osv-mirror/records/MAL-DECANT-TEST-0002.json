@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.7.3",
+  "id": "MAL-DECANT-TEST-0002",
+  "summary": "Crafted malware record for decant tests: every version of pyjokes",
+  "details": "Not a real advisory. scripts/osv-mirror adds it to a local mirror of the OSV PyPI export, so that the second vertical slice can refuse a file the gateway has never seen. It never reaches the real OSV bucket.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "PyPI",
+        "name": "pyjokes",
+        "purl": "pkg:pypi/pyjokes"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {
+              "introduced": "0"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

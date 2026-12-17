@@ -1,0 +1,14 @@
+{
+  "Content-Type": [
+    "application/vnd.pypi.simple.v1+json"
+  ],
+  "Etag": [
+    "\"oJBD9AzpibgfL8/IMXIHaA\""
+  ],
+  "Vary": [
+    "Accept, Accept-Encoding"
+  ],
+  "Cache-Control": [
+    "max-age=600, public"
+  ]
+}

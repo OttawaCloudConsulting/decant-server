@@ -1,0 +1,141 @@
+{
+  "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.23.51/polly.1.0.0.json",
+  "@type": [
+    "PackageDetails",
+    "catalog:Permalink"
+  ],
+  "authors": "Example Maintainer",
+  "catalog:commitId": "cce6c2bf-5dce-4891-a47c-fdc7c6ab565b",
+  "catalog:commitTimeStamp": "2018-10-15T10:23:51.8918909Z",
+  "copyright": "Copyright (c) Example Maintainer",
+  "created": "2013-05-05T06:04:56.82Z",
+  "description": "Polly is a .NET 3.5/4.0/4.5 library that allows developers to express transient exception handling policies such as Retry, Retry Forever, Wait and Retry or Circuit Breaker in a fluent manner.",
+  "iconUrl": "https://raw.github.com/michael-wolfenden/Polly/master/Polly.png",
+  "id": "Polly",
+  "isPrerelease": false,
+  "language": "en-AU",
+  "lastEdited": "2018-10-15T10:23:51.47Z",
+  "licenseUrl": "https://raw.github.com/michael-wolfenden/Polly/master/LICENSE.txt",
+  "listed": true,
+  "packageHash": "ZBM1woE+eBPqgVpUIUX+LWCJ8dp6lF+NPfRWNloZN7sQ/RPvqpOAbCbwMnQo2BJOx61ZypccH1I78VXuL+PsFA==",
+  "packageHashAlgorithm": "SHA512",
+  "packageSize": 40807,
+  "projectUrl": "https://github.com/michael-wolfenden/Polly",
+  "published": "2013-05-05T06:04:56.82Z",
+  "requireLicenseAcceptance": false,
+  "title": "Polly",
+  "verbatimVersion": "1.0.0",
+  "version": "1.0.0",
+  "packageEntries": [
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.23.51/polly.1.0.0.json#Polly.nuspec",
+      "@type": "PackageEntry",
+      "compressedLength": 492,
+      "fullName": "Polly.nuspec",
+      "length": 1010,
+      "name": "Polly.nuspec"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.23.51/polly.1.0.0.json#lib/net35/Polly.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 6769,
+      "fullName": "lib/net35/Polly.dll",
+      "length": 14848,
+      "name": "Polly.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.23.51/polly.1.0.0.json#lib/net35/Polly.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 2342,
+      "fullName": "lib/net35/Polly.xml",
+      "length": 16546,
+      "name": "Polly.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.23.51/polly.1.0.0.json#lib/net40/Polly.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 6833,
+      "fullName": "lib/net40/Polly.dll",
+      "length": 15360,
+      "name": "Polly.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.23.51/polly.1.0.0.json#lib/net40/Polly.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 2342,
+      "fullName": "lib/net40/Polly.xml",
+      "length": 16546,
+      "name": "Polly.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.23.51/polly.1.0.0.json#lib/net45/Polly.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 6833,
+      "fullName": "lib/net45/Polly.dll",
+      "length": 15360,
+      "name": "Polly.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.23.51/polly.1.0.0.json#lib/net45/Polly.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 2342,
+      "fullName": "lib/net45/Polly.xml",
+      "length": 16546,
+      "name": "Polly.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.23.51/polly.1.0.0.json#.signature.p7s",
+      "@type": "PackageEntry",
+      "compressedLength": 9466,
+      "fullName": ".signature.p7s",
+      "length": 9466,
+      "name": ".signature.p7s"
+    }
+  ],
+  "tags": [
+    "Exception",
+    "Handling",
+    "Policy",
+    "Retry",
+    "Wait",
+    "Circuit",
+    "Breaker"
+  ],
+  "@context": {
+    "@vocab": "http://schema.nuget.org/schema#",
+    "catalog": "http://schema.nuget.org/catalog#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "dependencies": {
+      "@id": "dependency",
+      "@container": "@set"
+    },
+    "dependencyGroups": {
+      "@id": "dependencyGroup",
+      "@container": "@set"
+    },
+    "packageEntries": {
+      "@id": "packageEntry",
+      "@container": "@set"
+    },
+    "supportedFrameworks": {
+      "@id": "supportedFramework",
+      "@container": "@set"
+    },
+    "tags": {
+      "@id": "tag",
+      "@container": "@set"
+    },
+    "published": {
+      "@type": "xsd:dateTime"
+    },
+    "created": {
+      "@type": "xsd:dateTime"
+    },
+    "lastEdited": {
+      "@type": "xsd:dateTime"
+    },
+    "catalog:commitTimeStamp": {
+      "@type": "xsd:dateTime"
+    }
+  }
+}

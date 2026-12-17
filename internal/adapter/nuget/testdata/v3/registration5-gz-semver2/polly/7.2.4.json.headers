@@ -1,0 +1,14 @@
+{
+  "Cache-Control": [
+    "max-age=0, no-cache, no-store"
+  ],
+  "Content-Type": [
+    "application/json"
+  ],
+  "Etag": [
+    "0x8DB6C769FEF75C2"
+  ],
+  "Last-Modified": [
+    "Wed, 14 Jun 2023 01:28:14 GMT"
+  ]
+}

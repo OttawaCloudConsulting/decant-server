@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a reproducible problem without private data.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not submit vulnerabilities here. Follow SECURITY.md. Remove tokens, internal names and personal data.
+  - type: input
+    id: environment
+    attributes:
+      label: Decant version, client and deployment mode
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use a minimal example with public or synthetic data.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and observed behavior
+    validations:
+      required: true

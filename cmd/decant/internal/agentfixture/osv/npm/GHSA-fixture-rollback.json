@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-rollback",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic rollback advisory for Decant tests",
+  "database_specific": {"severity": "CRITICAL"},
+  "affected": [{"package": {"ecosystem": "npm", "name": "kleur"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "4.1.4"}]}]}]
+}

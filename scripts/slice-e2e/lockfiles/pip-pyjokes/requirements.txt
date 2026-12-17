@@ -1,0 +1,2 @@
+# The newest pyjokes wheel, by its decant URL. pip expands ${E2E_GW}, the gateway address.
+pyjokes @ http://${E2E_GW}/pypi-public/files/pyjokes/pyjokes-0.8.3-py3-none-any.whl

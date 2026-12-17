@@ -1,0 +1,17 @@
+{
+  "Cache-Control": [
+    "public, max-age=300"
+  ],
+  "Content-Type": [
+    "application/json"
+  ],
+  "Etag": [
+    "W/\"5cefdbc91d0fe57d1c3110d2a0141612\""
+  ],
+  "Last-Modified": [
+    "Fri, 26 May 2023 16:12:34 GMT"
+  ],
+  "Vary": [
+    "accept-encoding, accept"
+  ]
+}

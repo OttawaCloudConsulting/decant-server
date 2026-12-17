@@ -1,0 +1,83 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+:root {
+  --enforced: #ad3613;
+  --report-only: #4f7be0;
+  --fail-open: #e8a317;
+  --sev-critical: #ad3613;
+  --sev-high: #d9622b;
+  --sev-medium: #e8a317;
+  --sev-low: #4f7be0;
+  --sev-unrated: #8592a6;
+  --sev-none: #14895a;
+  --state: #4f7be0;
+  --grid: #e3e8ef;
+}
+:root[data-theme="dark"] {
+  --enforced: #eb6a48;
+  --report-only: #6f95f0;
+  --fail-open: #c9921a;
+  --sev-critical: #eb6a48;
+  --sev-high: #f08a5d;
+  --sev-medium: #c9921a;
+  --sev-low: #6f95f0;
+  --sev-unrated: #8a9ab3;
+  --sev-none: #2fa877;
+  --state: #6f95f0;
+  --grid: #473c4e;
+}
+.dash-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap }
+.dash-tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--line); overflow-x: auto }
+.dash-tabs a { padding: .55rem .85rem; color: var(--muted); font-weight: 600; text-decoration: none; white-space: nowrap; border-bottom: 3px solid transparent; margin-bottom: -1px }
+.dash-tabs a:hover { color: var(--ink); background: var(--selected) }
+.dash-tabs a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent) }
+.dash-panel { min-width: 0 }
+.dash-panel[aria-busy="true"][data-state="ready"] > * { opacity: .55; transition: opacity .15s }
+.dash-window, .dash-note { color: var(--muted) }
+.dashboards .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: .85rem }
+.dashboards .kpis div { padding: 1rem 1.15rem; box-shadow: var(--shadow); border-radius: var(--round); background: var(--paper) }
+.dashboards .kpis dt { color: var(--muted); font-size: .93rem }
+.dashboards .kpis dd { margin: .25rem 0 0; font-size: 1.6rem; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: normal }
+.dashboards .legend { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: .93rem }
+.dashboards .legend li { display: flex; align-items: center; gap: .4rem }
+.dashboards .legend strong { color: var(--ink) }
+.dashboards .swatch { width: .75rem; height: .75rem; border-radius: 3px }
+.dash-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .6rem; row-gap: .4rem; margin: .5rem 0 0 }
+.dash-chart svg { display: block; width: 100%; height: 200px; overflow: visible }
+.dash-y { position: relative; min-width: 3ch; color: var(--muted); font-size: .8rem; text-align: right }
+.dash-y span { position: absolute; right: 0; transform: translateY(-50%); white-space: nowrap }
+.dash-y .top { position: relative; display: block }
+.dash-y .mid { top: 50% }
+.dash-y .zero { top: 100% }
+.dash-x { grid-column: 2; display: flex; justify-content: space-between; color: var(--muted); font-size: .8rem }
+.dash-chart .grid { stroke: var(--grid); stroke-width: 1 }
+.dash-chart .base { stroke: var(--line); stroke-width: 1 }
+.dash-chart .hit { fill: transparent }
+.dash-chart .col:hover .hit { fill: var(--selected) }
+.dash-chart .col:hover .mark { opacity: .85 }
+.mark-enforced { fill: var(--enforced); background: var(--enforced) }
+.mark-report { fill: var(--report-only); background: var(--report-only) }
+.mark-failopen { fill: var(--fail-open); background: var(--fail-open) }
+.mark-critical { fill: var(--sev-critical) }
+.mark-high { fill: var(--sev-high) }
+.mark-medium { fill: var(--sev-medium) }
+.mark-low { fill: var(--sev-low) }
+.mark-unrated { fill: var(--sev-unrated) }
+.mark-none { fill: var(--sev-none) }
+.mark-state { fill: var(--state) }
+.dash-scroll { overflow-x: auto; max-width: 100% }
+.dash-table { width: 100%; border-collapse: collapse; font-size: .93rem; font-variant-numeric: tabular-nums }
+.dash-table :is(th, td) { padding: .5rem .65rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top }
+.dash-table th { color: var(--muted); font-weight: 600; white-space: nowrap }
+.dash-table .num { text-align: right; white-space: nowrap }
+.dash-table code { overflow-wrap: anywhere }
+.dash-table time { white-space: nowrap }
+.dashboards .hbar { display: block; width: min(320px, 40vw); height: .55rem; margin-top: .45rem; border-radius: 2px; background: var(--canvas) }
+.dashboards details > .dash-scroll { max-height: 22rem; overflow-y: auto }
+@media (max-width: 680px) {
+  .dash-chart svg, .dash-y { height: 160px }
+  .dashboards .kpis dd { font-size: 1.35rem }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-panel[aria-busy="true"][data-state="ready"] > * { transition: none }
+}

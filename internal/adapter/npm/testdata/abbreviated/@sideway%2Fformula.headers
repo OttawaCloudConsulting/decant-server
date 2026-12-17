@@ -1,0 +1,17 @@
+{
+  "Cache-Control": [
+    "public, max-age=300"
+  ],
+  "Content-Type": [
+    "application/vnd.npm.install-v1+json"
+  ],
+  "Etag": [
+    "W/\"a8c81e7deb26ee7caf649ae372e744f0\""
+  ],
+  "Last-Modified": [
+    "Fri, 16 Dec 2022 14:35:24 GMT"
+  ],
+  "Vary": [
+    "accept-encoding, accept"
+  ]
+}

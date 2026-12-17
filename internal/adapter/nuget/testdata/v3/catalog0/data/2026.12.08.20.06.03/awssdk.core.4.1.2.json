@@ -1,0 +1,339 @@
+{
+  "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json",
+  "@type": [
+    "PackageDetails",
+    "catalog:Permalink"
+  ],
+  "authors": "Amazon Web Services",
+  "catalog:commitId": "5fe1acd5-2991-43cc-a830-2bbe510fdfdd",
+  "catalog:commitTimeStamp": "2026-12-08T20:06:03.5844257Z",
+  "created": "2026-12-08T19:48:02.103Z",
+  "description": "The Amazon Web Services SDK for .NET - Core Runtime",
+  "iconFile": "images\\AWSLogo.png",
+  "id": "AWSSDK.Core",
+  "isPrerelease": false,
+  "language": "en-US",
+  "lastEdited": "2026-12-08T20:05:55.317Z",
+  "licenseExpression": "Apache-2.0",
+  "licenseUrl": "https://licenses.nuget.org/Apache-2.0",
+  "listed": true,
+  "packageHash": "P7WuLKN8OFhdeue+GxITIZZA5w5iWUtRcSu4LAby2ochmsI7zmFWtRA8RuV+36wXyKr0OuJpNx8FsfBbjyvQjg==",
+  "packageHashAlgorithm": "SHA512",
+  "packageSize": 3007875,
+  "projectUrl": "https://github.com/aws/aws-sdk-net/",
+  "published": "2026-12-08T19:48:02.103Z",
+  "readmeFile": "README.md",
+  "requireLicenseAcceptance": false,
+  "title": "AWSSDK - Core Runtime",
+  "verbatimVersion": "4.1.2",
+  "version": "4.1.2",
+  "dependencyGroups": [
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netframework4.7.2",
+      "@type": "PackageDependencyGroup",
+      "dependencies": [
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netframework4.7.2/awssdk.extensions.numerics",
+          "@type": "PackageDependency",
+          "id": "AWSSDK.Extensions.Numerics",
+          "range": "[4.1.0, 5.0.0)"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netframework4.7.2/system.buffers",
+          "@type": "PackageDependency",
+          "id": "System.Buffers",
+          "range": "[4.6.1, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netframework4.7.2/system.memory",
+          "@type": "PackageDependency",
+          "id": "System.Memory",
+          "range": "[4.6.3, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netframework4.7.2/system.text.json",
+          "@type": "PackageDependency",
+          "id": "System.Text.Json",
+          "range": "[8.0.6, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netframework4.7.2/system.io.hashing",
+          "@type": "PackageDependency",
+          "id": "System.IO.Hashing",
+          "range": "[11.0.0, )"
+        }
+      ],
+      "targetFramework": ".NETFramework4.7.2"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netstandard2.0",
+      "@type": "PackageDependencyGroup",
+      "dependencies": [
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netstandard2.0/awssdk.extensions.numerics",
+          "@type": "PackageDependency",
+          "id": "AWSSDK.Extensions.Numerics",
+          "range": "[4.1.0, 5.0.0)"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netstandard2.0/microsoft.bcl.asyncinterfaces",
+          "@type": "PackageDependency",
+          "id": "Microsoft.Bcl.AsyncInterfaces",
+          "range": "[8.0.0, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netstandard2.0/system.buffers",
+          "@type": "PackageDependency",
+          "id": "System.Buffers",
+          "range": "[4.6.1, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netstandard2.0/system.memory",
+          "@type": "PackageDependency",
+          "id": "System.Memory",
+          "range": "[4.6.3, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netstandard2.0/system.text.json",
+          "@type": "PackageDependency",
+          "id": "System.Text.Json",
+          "range": "[8.0.6, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/.netstandard2.0/system.io.hashing",
+          "@type": "PackageDependency",
+          "id": "System.IO.Hashing",
+          "range": "[11.0.0, )"
+        }
+      ],
+      "targetFramework": ".NETStandard2.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/net8.0",
+      "@type": "PackageDependencyGroup",
+      "dependencies": [
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/net8.0/awssdk.extensions.numerics",
+          "@type": "PackageDependency",
+          "id": "AWSSDK.Extensions.Numerics",
+          "range": "[4.1.0, 5.0.0)"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/net8.0/system.io.hashing",
+          "@type": "PackageDependency",
+          "id": "System.IO.Hashing",
+          "range": "[11.0.0, )"
+        }
+      ],
+      "targetFramework": "net8.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/net10.0",
+      "@type": "PackageDependencyGroup",
+      "dependencies": [
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/net10.0/awssdk.extensions.numerics",
+          "@type": "PackageDependency",
+          "id": "AWSSDK.Extensions.Numerics",
+          "range": "[4.1.0, 5.0.0)"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/net10.0/system.io.hashing",
+          "@type": "PackageDependency",
+          "id": "System.IO.Hashing",
+          "range": "[11.0.0, )"
+        }
+      ],
+      "targetFramework": "net10.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/net11.0",
+      "@type": "PackageDependencyGroup",
+      "dependencies": [
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#dependencygroup/net11.0/awssdk.extensions.numerics",
+          "@type": "PackageDependency",
+          "id": "AWSSDK.Extensions.Numerics",
+          "range": "[4.1.0, 5.0.0)"
+        }
+      ],
+      "targetFramework": "net11.0"
+    }
+  ],
+  "packageEntries": [
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#AWSSDK.Core.nuspec",
+      "@type": "PackageEntry",
+      "compressedLength": 640,
+      "fullName": "AWSSDK.Core.nuspec",
+      "length": 2225,
+      "name": "AWSSDK.Core.nuspec"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#images/AWSLogo.png",
+      "@type": "PackageEntry",
+      "compressedLength": 7434,
+      "fullName": "images/AWSLogo.png",
+      "length": 7589,
+      "name": "AWSLogo.png"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#README.md",
+      "@type": "PackageEntry",
+      "compressedLength": 869,
+      "fullName": "README.md",
+      "length": 1834,
+      "name": "README.md"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#tools/account-management.ps1",
+      "@type": "PackageEntry",
+      "compressedLength": 10959,
+      "fullName": "tools/account-management.ps1",
+      "length": 18507,
+      "name": "account-management.ps1"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#lib/net472/AWSSDK.Core.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 405355,
+      "fullName": "lib/net472/AWSSDK.Core.dll",
+      "length": 1129128,
+      "name": "AWSSDK.Core.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#lib/net472/AWSSDK.Core.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 188829,
+      "fullName": "lib/net472/AWSSDK.Core.xml",
+      "length": 1368097,
+      "name": "AWSSDK.Core.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#lib/netstandard2.0/AWSSDK.Core.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 384387,
+      "fullName": "lib/netstandard2.0/AWSSDK.Core.dll",
+      "length": 1024168,
+      "name": "AWSSDK.Core.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#lib/netstandard2.0/AWSSDK.Core.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 187663,
+      "fullName": "lib/netstandard2.0/AWSSDK.Core.xml",
+      "length": 1338569,
+      "name": "AWSSDK.Core.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#lib/net8.0/AWSSDK.Core.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 409592,
+      "fullName": "lib/net8.0/AWSSDK.Core.dll",
+      "length": 1104552,
+      "name": "AWSSDK.Core.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#lib/net8.0/AWSSDK.Core.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 190946,
+      "fullName": "lib/net8.0/AWSSDK.Core.xml",
+      "length": 1378324,
+      "name": "AWSSDK.Core.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#lib/net10.0/AWSSDK.Core.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 411865,
+      "fullName": "lib/net10.0/AWSSDK.Core.dll",
+      "length": 1114792,
+      "name": "AWSSDK.Core.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#lib/net10.0/AWSSDK.Core.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 190460,
+      "fullName": "lib/net10.0/AWSSDK.Core.xml",
+      "length": 1376681,
+      "name": "AWSSDK.Core.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#lib/net11.0/AWSSDK.Core.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 412168,
+      "fullName": "lib/net11.0/AWSSDK.Core.dll",
+      "length": 1115304,
+      "name": "AWSSDK.Core.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#lib/net11.0/AWSSDK.Core.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 190447,
+      "fullName": "lib/net11.0/AWSSDK.Core.xml",
+      "length": 1376673,
+      "name": "AWSSDK.Core.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.12.08.20.06.03/awssdk.core.4.1.2.json#.signature.p7s",
+      "@type": "PackageEntry",
+      "compressedLength": 12984,
+      "fullName": ".signature.p7s",
+      "length": 12984,
+      "name": ".signature.p7s"
+    }
+  ],
+  "tags": [
+    "AWS",
+    "Amazon",
+    "cloud",
+    "aws-sdk-v4"
+  ],
+  "@context": {
+    "@vocab": "http://schema.nuget.org/schema#",
+    "catalog": "http://schema.nuget.org/catalog#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "dependencies": {
+      "@id": "dependency",
+      "@container": "@set"
+    },
+    "dependencyGroups": {
+      "@id": "dependencyGroup",
+      "@container": "@set"
+    },
+    "packageEntries": {
+      "@id": "packageEntry",
+      "@container": "@set"
+    },
+    "packageTypes": {
+      "@id": "packageType",
+      "@container": "@set"
+    },
+    "supportedFrameworks": {
+      "@id": "supportedFramework",
+      "@container": "@set"
+    },
+    "tags": {
+      "@id": "tag",
+      "@container": "@set"
+    },
+    "vulnerabilities": {
+      "@id": "vulnerability",
+      "@container": "@set"
+    },
+    "published": {
+      "@type": "xsd:dateTime"
+    },
+    "created": {
+      "@type": "xsd:dateTime"
+    },
+    "lastEdited": {
+      "@type": "xsd:dateTime"
+    },
+    "catalog:commitTimeStamp": {
+      "@type": "xsd:dateTime"
+    },
+    "reasons": {
+      "@container": "@set"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+---
+name: decant
+description: Use Decant Desktop on this Mac for public npm, PyPI, Maven Central, NuGet and Docker Hub downloads when installing dependencies, pulling images or investigating blocked pulls.
+---
+
+# Use Decant Desktop
+
+For this project, route supported public downloads through Decant while the app is open. Use these instructions locally. If no task was given, acknowledge the setup and wait for the next request.
+
+Detect the project's package manager and respect its lockfile, versions and integrity checks. Prefer a per-command option or temporary configuration. Keep private sources separate and never send credentials to Decant. Leave global settings, shared project files and CI configuration alone unless the user asks for persistent setup.
+
+## Choose the source
+
+- **npm** — Pass `--registry=http://127.0.0.1:4874/npm/` to npm. For example, use `npm ci --registry=http://127.0.0.1:4874/npm/` for an existing npm lockfile. Keep valid prereleases exact, including `1.0.0-alpha.-1` and `1.0.0-9223372036854775808`. Even when fail-open mode permits downloads without advisory data, enforced hard blocks stop matching versions while unaffected ones can be allowed.
+- **PyPI** — Use the project's Python environment and pass `--index-url http://127.0.0.1:4874/pypi/simple/` to pip. Check for extra indexes that could bypass Decant.
+- **Maven Central** — Use a temporary Maven settings file with a mirror for `central` pointing to `http://127.0.0.1:4874/maven/`. Pass it with `-s`.
+- **NuGet** — In a temporary NuGet configuration, use `http://127.0.0.1:4874/nuget/v3/index.json` in place of nuget.org. Set `allowInsecureConnections="true"` only on this loopback source. Pass the file to `dotnet restore --configfile`.
+- **Docker Hub** — Keep the namespace and tag or digest. For official images add `library/`, as in `docker pull 127.0.0.1:4874/images/library/alpine:3.22`. For other images use `127.0.0.1:4874/images/owner/image:tag`.
+
+## Check the result
+
+If a tool, lockfile or direct URL would bypass Decant, flag it before proceeding. If the gateway is unreachable, check the address shown in **Home → Local gateway**. A VM, container or remote agent may have its own loopback interface. Stop and explain the mismatch instead of switching to a public registry.
+
+If a policy blocks a download, report the package or image, version, reason and request ID when available, suggest a compatible allowed version and leave the policy intact. To report or fix the vulnerabilities behind a block, follow the `decant-vulnerabilities` skill.
+
+Decant caps each newly cached package file or Docker Hub blob at 4 GiB inclusive, with no aggregate image limit or total cache budget. Verified cache hits still serve when policy allows. A size refusal returns HTTP 502 with a size message and records `artifact_too_large`. A generic 502 alone does not confirm one. Distinguish size refusals from policy blocks. Report the package or image and request ID. Never bypass Decant, purge the cache or retry oversized files or blobs.
+
+Use **Pulled packages**, **Audit trail** or **Request lookup** in Decant to confirm downloads or inspect a request ID. A successful install from a client cache does not prove a new pull or a completed security scan.

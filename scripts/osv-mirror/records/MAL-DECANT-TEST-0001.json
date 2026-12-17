@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.7.3",
+  "id": "MAL-DECANT-TEST-0001",
+  "summary": "Crafted malware record for decant tests: every version of left-pad",
+  "details": "Not a real advisory. scripts/osv-mirror adds it to a local mirror of the OSV npm export, so that the first vertical slice can block a version the gateway has never seen. It never reaches the real OSV bucket.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "npm",
+        "name": "left-pad",
+        "purl": "pkg:npm/left-pad"
+      },
+      "ranges": [
+        {
+          "type": "SEMVER",
+          "events": [
+            {
+              "introduced": "0"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

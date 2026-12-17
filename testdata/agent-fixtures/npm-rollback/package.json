@@ -1,0 +1,10 @@
+{
+  "name": "npm-rollback",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"require('kleur').red('ok')\""
+  },
+  "dependencies": {
+    "kleur": "4.1.4"
+  }
+}

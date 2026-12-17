@@ -1,0 +1,35 @@
+decant
+Copyright (C) 2026 Ottawa Cloud Consulting Inc.
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more
+details.
+
+You should have received a copy of the GNU Affero General Public License along
+with this program, in the file LICENSE. If not, see
+<https://www.gnu.org/licenses/>.
+
+The source code is at <https://github.com/OttawaCloudConsulting/decant-server>.
+
+Some files in this repository, and some components of the container image,
+are the work of others and stay under their own licences. They are listed in
+THIRD_PARTY_NOTICES.md. The notices below are reproduced as those licences
+require.
+
+------------------------------------------------------------------------------
+
+internal/vercmp/maven.go is a Go translation of the ComparableVersion class of
+Apache Maven. It is licensed under the Apache License, Version 2.0, whose text
+is in LICENSES/Apache-2.0.txt. Apache Maven's NOTICE file reads:
+
+    Apache Maven
+    Copyright 2001-2019 The Apache Software Foundation
+
+    This product includes software developed at
+    The Apache Software Foundation (http://www.apache.org/).

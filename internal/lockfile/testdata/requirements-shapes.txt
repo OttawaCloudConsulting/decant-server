@@ -1,0 +1,21 @@
+# Shapes of requirement that the check reads, and lines that it skips (lockfile_test.go).
+Typing_Extensions==4.12.2  # a comment after the pin
+requests[socks] == 2.32.3 ; python_version >= "3.8"
+six==1.16.0 --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
+idna==3.10 \
+    --hash=sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+    --hash=sha256:2222222222222222222222222222222222222222222222222222222222222222
+certifi==2026.11.20
+
+# Each line below is skipped.
+
+-r other.txt
+--index-url https://pypi.org/simple/
+-e ./local
+pyjokes @ https://example.org/pyjokes-0.8.3-py3-none-any.whl
+numpy>=2.0
+scipy
+pandas==2.*
+torch===2.5.1
+flask==3.0,<4
+./wheels/local-1.0-py3-none-any.whl

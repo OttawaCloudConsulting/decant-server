@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-transitive",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic transitive advisory for Decant tests",
+  "database_specific": {"severity": "HIGH"},
+  "affected": [{"package": {"ecosystem": "PyPI", "name": "idna"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.11"}]}]}]
+}

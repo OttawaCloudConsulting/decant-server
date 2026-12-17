@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-nuget",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic nuget advisory for Decant tests",
+  "database_specific": {"severity": "HIGH"},
+  "affected": [{"package": {"ecosystem": "NuGet", "name": "Newtonsoft.Json"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "13.0.4"}]}]}]
+}

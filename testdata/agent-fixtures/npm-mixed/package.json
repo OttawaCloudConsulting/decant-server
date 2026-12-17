@@ -1,0 +1,12 @@
+{
+  "name": "npm-mixed",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"require('node:assert').equal(require('picocolors').createColors(false).red('ok'),'ok'); require('node:assert').equal(require('ms')('1s'),1000); import('yocto-queue')\""
+  },
+  "dependencies": {
+    "picocolors": "1.1.0",
+    "yocto-queue": "1.1.0",
+    "ms": "2.1.2"
+  }
+}

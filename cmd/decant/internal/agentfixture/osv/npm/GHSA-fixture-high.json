@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-high",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic high advisory for Decant tests",
+  "database_specific": {"severity": "HIGH"},
+  "affected": [{"package": {"ecosystem": "npm", "name": "yocto-queue"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.1.1"}]}]}]
+}

@@ -1,0 +1,300 @@
+{
+  "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json",
+  "@type": [
+    "PackageDetails",
+    "catalog:Permalink"
+  ],
+  "authors": "Example Maintainer",
+  "catalog:commitId": "b3001d79-2b52-4e9e-89f3-fb7bbf5b6705",
+  "catalog:commitTimeStamp": "2026-09-21T10:18:00.0396139Z",
+  "copyright": "Copyright (c) Example Maintainer",
+  "created": "2026-09-21T10:12:19.923Z",
+  "description": "Json.NET is a popular high-performance JSON framework for .NET",
+  "iconFile": "packageIcon.png",
+  "iconUrl": "https://www.newtonsoft.com/content/images/nugeticon.png",
+  "id": "Newtonsoft.Json",
+  "isPrerelease": true,
+  "lastEdited": "2026-09-21T10:17:44.44Z",
+  "licenseExpression": "MIT",
+  "licenseUrl": "https://licenses.nuget.org/MIT",
+  "listed": true,
+  "minClientVersion": "2.12",
+  "packageHash": "C+j6NMgOUo26th23xJMifhQg/N1ZFkc1+N30jH1yx+ve8Vk0WHt5S5AWRm1/ymGyRj+V8MpkmF0kY91cMoaxOQ==",
+  "packageHashAlgorithm": "SHA512",
+  "packageSize": 2545121,
+  "projectUrl": "https://www.newtonsoft.com/json",
+  "published": "2026-09-21T10:12:19.923Z",
+  "readmeFile": "README.md",
+  "repository": {
+    "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#repository",
+    "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
+    "type": "git",
+    "url": "https://github.com/JamesNK/Newtonsoft.Json"
+  },
+  "title": "Json.NET",
+  "verbatimVersion": "14.0.1-beta2",
+  "version": "14.0.1-beta2",
+  "dependencyGroups": [
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#dependencygroup/net10.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": "net10.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#dependencygroup/.netframework2.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": ".NETFramework2.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#dependencygroup/.netframework3.5",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": ".NETFramework3.5"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#dependencygroup/.netframework4.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": ".NETFramework4.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#dependencygroup/.netframework4.5",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": ".NETFramework4.5"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#dependencygroup/net6.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": "net6.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#dependencygroup/net8.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": "net8.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#dependencygroup/.netstandard2.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": ".NETStandard2.0"
+    }
+  ],
+  "packageEntries": [
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#LICENSE.md",
+      "@type": "PackageEntry",
+      "compressedLength": 658,
+      "fullName": "LICENSE.md",
+      "length": 1104,
+      "name": "LICENSE.md"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#Newtonsoft.Json.nuspec",
+      "@type": "PackageEntry",
+      "compressedLength": 582,
+      "fullName": "Newtonsoft.Json.nuspec",
+      "length": 1375,
+      "name": "Newtonsoft.Json.nuspec"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#packageIcon.png",
+      "@type": "PackageEntry",
+      "compressedLength": 4470,
+      "fullName": "packageIcon.png",
+      "length": 5314,
+      "name": "packageIcon.png"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#README.md",
+      "@type": "PackageEntry",
+      "compressedLength": 879,
+      "fullName": "README.md",
+      "length": 1963,
+      "name": "README.md"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net10.0/Newtonsoft.Json.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 282512,
+      "fullName": "lib/net10.0/Newtonsoft.Json.dll",
+      "length": 740264,
+      "name": "Newtonsoft.Json.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net10.0/Newtonsoft.Json.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 51822,
+      "fullName": "lib/net10.0/Newtonsoft.Json.xml",
+      "length": 714968,
+      "name": "Newtonsoft.Json.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net20/Newtonsoft.Json.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 234749,
+      "fullName": "lib/net20/Newtonsoft.Json.dll",
+      "length": 598952,
+      "name": "Newtonsoft.Json.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net20/Newtonsoft.Json.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 50998,
+      "fullName": "lib/net20/Newtonsoft.Json.xml",
+      "length": 629596,
+      "name": "Newtonsoft.Json.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net35/Newtonsoft.Json.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 220729,
+      "fullName": "lib/net35/Newtonsoft.Json.dll",
+      "length": 560552,
+      "name": "Newtonsoft.Json.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net35/Newtonsoft.Json.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 46845,
+      "fullName": "lib/net35/Newtonsoft.Json.xml",
+      "length": 574688,
+      "name": "Newtonsoft.Json.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net40/Newtonsoft.Json.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 237923,
+      "fullName": "lib/net40/Newtonsoft.Json.dll",
+      "length": 605096,
+      "name": "Newtonsoft.Json.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net40/Newtonsoft.Json.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 47797,
+      "fullName": "lib/net40/Newtonsoft.Json.xml",
+      "length": 586607,
+      "name": "Newtonsoft.Json.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net45/Newtonsoft.Json.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 279303,
+      "fullName": "lib/net45/Newtonsoft.Json.dll",
+      "length": 732584,
+      "name": "Newtonsoft.Json.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net45/Newtonsoft.Json.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 54378,
+      "fullName": "lib/net45/Newtonsoft.Json.xml",
+      "length": 734389,
+      "name": "Newtonsoft.Json.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net6.0/Newtonsoft.Json.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 282351,
+      "fullName": "lib/net6.0/Newtonsoft.Json.dll",
+      "length": 739240,
+      "name": "Newtonsoft.Json.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net6.0/Newtonsoft.Json.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 52437,
+      "fullName": "lib/net6.0/Newtonsoft.Json.xml",
+      "length": 719061,
+      "name": "Newtonsoft.Json.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net8.0/Newtonsoft.Json.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 282668,
+      "fullName": "lib/net8.0/Newtonsoft.Json.dll",
+      "length": 740264,
+      "name": "Newtonsoft.Json.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/net8.0/Newtonsoft.Json.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 52184,
+      "fullName": "lib/net8.0/Newtonsoft.Json.xml",
+      "length": 717505,
+      "name": "Newtonsoft.Json.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/netstandard2.0/Newtonsoft.Json.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 276841,
+      "fullName": "lib/netstandard2.0/Newtonsoft.Json.dll",
+      "length": 729512,
+      "name": "Newtonsoft.Json.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#lib/netstandard2.0/Newtonsoft.Json.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 54325,
+      "fullName": "lib/netstandard2.0/Newtonsoft.Json.xml",
+      "length": 733101,
+      "name": "Newtonsoft.Json.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2026.09.21.10.18.00/newtonsoft.json.14.0.1-beta2.json#.signature.p7s",
+      "@type": "PackageEntry",
+      "compressedLength": 26651,
+      "fullName": ".signature.p7s",
+      "length": 26651,
+      "name": ".signature.p7s"
+    }
+  ],
+  "tags": [
+    "json"
+  ],
+  "@context": {
+    "@vocab": "http://schema.nuget.org/schema#",
+    "catalog": "http://schema.nuget.org/catalog#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "dependencies": {
+      "@id": "dependency",
+      "@container": "@set"
+    },
+    "dependencyGroups": {
+      "@id": "dependencyGroup",
+      "@container": "@set"
+    },
+    "packageEntries": {
+      "@id": "packageEntry",
+      "@container": "@set"
+    },
+    "packageTypes": {
+      "@id": "packageType",
+      "@container": "@set"
+    },
+    "supportedFrameworks": {
+      "@id": "supportedFramework",
+      "@container": "@set"
+    },
+    "tags": {
+      "@id": "tag",
+      "@container": "@set"
+    },
+    "vulnerabilities": {
+      "@id": "vulnerability",
+      "@container": "@set"
+    },
+    "published": {
+      "@type": "xsd:dateTime"
+    },
+    "created": {
+      "@type": "xsd:dateTime"
+    },
+    "lastEdited": {
+      "@type": "xsd:dateTime"
+    },
+    "catalog:commitTimeStamp": {
+      "@type": "xsd:dateTime"
+    },
+    "reasons": {
+      "@container": "@set"
+    }
+  }
+}

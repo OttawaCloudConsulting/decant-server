@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Gitleaks settings for this repository. CI (scripts/hooks/gitleaks-pushed.sh) and the
+# pre-commit hooks pick this file up from the repository root.
+[extend]
+useDefault = true
+
+# The end-to-end scripts call curl -u "<user>:$(token <name>)". The password is a command
+# substitution that mints a test token at run time, not a literal secret. Matching the
+# pattern instead of listing fingerprints keeps working when commits are rewritten.
+[[allowlists]]
+targetRules = ["curl-auth-user"]
+description = "curl -u with a password minted at run time by $(token <name>)"
+regexTarget = "match"
+regexes = ['''-u\s+"[A-Za-z0-9_-]+:\$\(token [A-Za-z0-9_-]+\)"''']

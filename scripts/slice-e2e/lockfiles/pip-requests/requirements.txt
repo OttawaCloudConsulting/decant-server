@@ -1,0 +1,7 @@
+# requests 2.32.3 and the versions of its dependencies that pip 26.2.1 resolved from pypi.org on
+# 2026-12-09, pinned: ratelimit.sh's small pip install, 5 packages.
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.21
+requests==2.32.3
+urllib3==2.8.0

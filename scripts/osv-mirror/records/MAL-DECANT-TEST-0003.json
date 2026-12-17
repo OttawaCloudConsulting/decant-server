@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.7.3",
+  "id": "MAL-DECANT-TEST-0003",
+  "summary": "Crafted malware record for decant tests: com.github.lalyos:jfiglet 0.0.9",
+  "details": "Not a real advisory. scripts/osv-mirror adds it to a local mirror of the OSV Maven export, so that the third vertical slice can refuse a file the gateway has never seen. It never reaches the real OSV bucket.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Maven",
+        "name": "com.github.lalyos:jfiglet",
+        "purl": "pkg:maven/com.github.lalyos/jfiglet"
+      },
+      "versions": [
+        "0.0.9"
+      ]
+    }
+  ]
+}

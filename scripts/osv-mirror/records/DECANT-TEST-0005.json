@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.7.3",
+  "id": "DECANT-TEST-0005",
+  "summary": "Crafted medium-severity record for decant tests: ByteSize 2.1.1",
+  "details": "Not a real advisory. scripts/osv-mirror adds it to a local mirror of the OSV NuGet export, so that the third vertical slice can show dotnet a warning from decant's vulnerability feed. It never reaches the real OSV bucket.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "NuGet",
+        "name": "ByteSize",
+        "purl": "pkg:nuget/ByteSize"
+      },
+      "versions": [
+        "2.1.1"
+      ]
+    }
+  ],
+  "database_specific": {
+    "severity": "MODERATE"
+  }
+}

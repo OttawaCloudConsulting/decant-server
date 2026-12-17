@@ -1,0 +1,552 @@
+[
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1760168119",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1758877717",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1760255355",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1758551948",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1760016481",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1758900334",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1758462592",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1759393608",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1759901113",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1760355335",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1756907406",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1759384163",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1758532217",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1758121741",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1757162903",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1757473437",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1757416051",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1759685710",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2026.5.2",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "2025.10.0rc1.post1760130398",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757563778",
+				"Fixed": "2025.10.0rc1.post1758679051",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1759415877",
+				"Fixed": "2025.10.0rc1.post1759848667",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757000987",
+				"Fixed": "2025.10.0rc1.post1758611338",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1756787176",
+				"Fixed": "2025.10.0rc1.post1758372650",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1758069087",
+				"Fixed": "2025.10.0rc1.post1758379795",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1756816333",
+				"Fixed": "2025.10.0rc1.post1759273667",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1756646810",
+				"Fixed": "2025.10.0rc1.post1757851876",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1758311390",
+				"Fixed": "2025.10.0rc1.post1760354626",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2024.10.1.post1730835036",
+				"Fixed": "2025.10.0rc1.post1759570492",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757013703",
+				"Fixed": "2025.10.0rc1.post1757158509",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2024.12.4",
+				"Fixed": "2025.10.0rc1.post1757702379",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1756524429",
+				"Fixed": "2025.10.0rc1.post1760426720",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757944190",
+				"Fixed": "2025.10.0rc1.post1760067847",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1756825689",
+				"Fixed": "2025.10.0rc1.post1760255355",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757914670",
+				"Fixed": "2025.10.0rc1.post1758223326",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757366630",
+				"Fixed": "2025.10.0rc1.post1758354564",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2024.4.2.post1715100402",
+				"Fixed": "2025.10.0rc1.post1758945013",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1758010245",
+				"Fixed": "2025.10.0rc1.post1759245915",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2024.10.1.post1731327700",
+				"Fixed": "2025.10.0rc1.post1757615188",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1758130560",
+				"Fixed": "2025.10.0rc1.post1758170318",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1756684170",
+				"Fixed": "",
+				"LastAffected": "2025.10.0rc1.post1757018990"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757299134",
+				"Fixed": "",
+				"LastAffected": "2025.10.0rc1.post1759374456"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757332189",
+				"Fixed": "",
+				"LastAffected": "2025.10.0rc1.post1760340998"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757177386",
+				"Fixed": "",
+				"LastAffected": "2025.10.0rc1.post1757868580"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757017535",
+				"Fixed": "",
+				"LastAffected": "2025.10.0rc1.post1757434162"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1758377202",
+				"Fixed": "",
+				"LastAffected": "2025.10.0rc1.post1759080167"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1758432974",
+				"Fixed": "",
+				"LastAffected": "2025.10.0rc1.post1758735397"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.6.2.post1750242259",
+				"Fixed": "",
+				"LastAffected": "2025.10.0rc1.post1759964854"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.2.4.post1744808450",
+				"Fixed": "",
+				"LastAffected": "2025.10.0rc1.post1759571363"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "2025.10.0rc1.post1757216647",
+				"Fixed": "",
+				"LastAffected": "2025.10.0rc1.post1759172816"
+			}
+		]
+	}
+]

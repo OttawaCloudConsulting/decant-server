@@ -1,0 +1,14 @@
+{
+  "Content-Type": [
+    "application/json"
+  ],
+  "Etag": [
+    "\"VISr54rpZ4G2ZSEiM4sXBg\""
+  ],
+  "Vary": [
+    "Accept-Encoding"
+  ],
+  "Cache-Control": [
+    "max-age=900, public"
+  ]
+}

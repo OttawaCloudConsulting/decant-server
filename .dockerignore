@@ -1,0 +1,13 @@
+**
+!go.mod
+!go.sum
+!cmd/decant/
+!internal/
+!scripts/cache-inventory/
+!scripts/image/licences.sh
+!LICENSE
+!NOTICE
+!THIRD_PARTY_NOTICES.md
+!LICENSES/
+**/*_test.go
+**/testdata/

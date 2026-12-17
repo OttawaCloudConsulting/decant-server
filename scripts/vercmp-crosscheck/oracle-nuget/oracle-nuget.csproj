@@ -1,0 +1,15 @@
+<!-- The NuGet oracle for scripts/vercmp-crosscheck. packages.lock.json pins NuGet.Versioning by
+     content hash. To change the pin, edit Version and run: dotnet restore -p:RestoreLockedMode=false -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode>true</RestoreLockedMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NuGet.Versioning" Version="[8.0.0]" />
+  </ItemGroup>
+</Project>

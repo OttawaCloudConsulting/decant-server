@@ -1,0 +1,5 @@
+Newtonsoft.Json
+Polly
+AWSSDK.Core
+Serilog
+System.Text.Json

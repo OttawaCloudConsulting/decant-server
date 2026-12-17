@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- nuget-ci-under-load.sh restores this project: the third slice's prototype project, four
+       packages that pull in five more. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.0.0" />
+    <PackageReference Include="AWSSDK.S3" Version="4.1.3" />
+    <PackageReference Include="Polly" Version="8.8.0" />
+  </ItemGroup>
+</Project>

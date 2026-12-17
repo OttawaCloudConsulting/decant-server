@@ -1,0 +1,171 @@
+{
+  "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json",
+  "@type": [
+    "PackageDetails",
+    "catalog:Permalink"
+  ],
+  "authors": "Example Maintainer",
+  "catalog:commitId": "0e847b40-06dc-481b-9dee-fd9e9991bee8",
+  "catalog:commitTimeStamp": "2022-12-08T16:43:03.7673271Z",
+  "created": "2011-01-07T07:56:51.167Z",
+  "description": "Json.NET is a popular high-performance JSON framework for .NET",
+  "id": "Newtonsoft.Json",
+  "isPrerelease": false,
+  "language": "en-US",
+  "lastEdited": "2022-12-08T16:42:44.683Z",
+  "listed": true,
+  "packageHash": "ExN13Ybp8c12hwOzvHnrVJeb+I9sR2YgdHUGmIQvU3h+2AHGEU0JieFQ0c8TECX4BgZ/+6aSMAe5ea8LMLykeg==",
+  "packageHashAlgorithm": "SHA512",
+  "packageSize": 1340861,
+  "published": "2011-01-08T22:12:57.713Z",
+  "requireLicenseAcceptance": false,
+  "summary": "Json.NET is a popular high-performance JSON framework for .NET",
+  "verbatimVersion": "3.5.8",
+  "version": "3.5.8",
+  "packageEntries": [
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#Newtonsoft.Json.nuspec",
+      "@type": "PackageEntry",
+      "compressedLength": 440,
+      "fullName": "Newtonsoft.Json.nuspec",
+      "length": 658,
+      "name": "Newtonsoft.Json.nuspec"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#lib/20/Newtonsoft.Json.Net20.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 191637,
+      "fullName": "lib/20/Newtonsoft.Json.Net20.dll",
+      "length": 387584,
+      "name": "Newtonsoft.Json.Net20.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#lib/20/Newtonsoft.Json.Net20.pdb",
+      "@type": "PackageEntry",
+      "compressedLength": 251122,
+      "fullName": "lib/20/Newtonsoft.Json.Net20.pdb",
+      "length": 833024,
+      "name": "Newtonsoft.Json.Net20.pdb"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#lib/20/Newtonsoft.Json.Net20.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 35153,
+      "fullName": "lib/20/Newtonsoft.Json.Net20.xml",
+      "length": 338074,
+      "name": "Newtonsoft.Json.Net20.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#lib/35/Newtonsoft.Json.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 158401,
+      "fullName": "lib/35/Newtonsoft.Json.dll",
+      "length": 319488,
+      "name": "Newtonsoft.Json.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#lib/35/Newtonsoft.Json.pdb",
+      "@type": "PackageEntry",
+      "compressedLength": 263270,
+      "fullName": "lib/35/Newtonsoft.Json.pdb",
+      "length": 871936,
+      "name": "Newtonsoft.Json.pdb"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#lib/35/Newtonsoft.Json.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 35708,
+      "fullName": "lib/35/Newtonsoft.Json.xml",
+      "length": 346255,
+      "name": "Newtonsoft.Json.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#lib/SL/Newtonsoft.Json.Silverlight.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 133967,
+      "fullName": "lib/SL/Newtonsoft.Json.Silverlight.dll",
+      "length": 274432,
+      "name": "Newtonsoft.Json.Silverlight.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#lib/SL/Newtonsoft.Json.Silverlight.pdb",
+      "@type": "PackageEntry",
+      "compressedLength": 224834,
+      "fullName": "lib/SL/Newtonsoft.Json.Silverlight.pdb",
+      "length": 742912,
+      "name": "Newtonsoft.Json.Silverlight.pdb"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#lib/SL/Newtonsoft.Json.Silverlight.xml",
+      "@type": "PackageEntry",
+      "compressedLength": 32934,
+      "fullName": "lib/SL/Newtonsoft.Json.Silverlight.xml",
+      "length": 321216,
+      "name": "Newtonsoft.Json.Silverlight.xml"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#.signature.p7s",
+      "@type": "PackageEntry",
+      "compressedLength": 9464,
+      "fullName": ".signature.p7s",
+      "length": 9464,
+      "name": ".signature.p7s"
+    }
+  ],
+  "vulnerabilities": [
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2022.12.08.16.43.03/newtonsoft.json.3.5.8.json#vulnerability/GitHub/183985",
+      "@type": "Vulnerability",
+      "advisoryUrl": "https://github.com/advisories/GHSA-5crp-9r3c-p9vr",
+      "severity": "2"
+    }
+  ],
+  "@context": {
+    "@vocab": "http://schema.nuget.org/schema#",
+    "catalog": "http://schema.nuget.org/catalog#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "dependencies": {
+      "@id": "dependency",
+      "@container": "@set"
+    },
+    "dependencyGroups": {
+      "@id": "dependencyGroup",
+      "@container": "@set"
+    },
+    "packageEntries": {
+      "@id": "packageEntry",
+      "@container": "@set"
+    },
+    "packageTypes": {
+      "@id": "packageType",
+      "@container": "@set"
+    },
+    "supportedFrameworks": {
+      "@id": "supportedFramework",
+      "@container": "@set"
+    },
+    "tags": {
+      "@id": "tag",
+      "@container": "@set"
+    },
+    "vulnerabilities": {
+      "@id": "vulnerability",
+      "@container": "@set"
+    },
+    "published": {
+      "@type": "xsd:dateTime"
+    },
+    "created": {
+      "@type": "xsd:dateTime"
+    },
+    "lastEdited": {
+      "@type": "xsd:dateTime"
+    },
+    "catalog:commitTimeStamp": {
+      "@type": "xsd:dateTime"
+    },
+    "reasons": {
+      "@container": "@set"
+    }
+  }
+}

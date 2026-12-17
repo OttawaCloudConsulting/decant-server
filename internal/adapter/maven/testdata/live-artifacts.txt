@@ -1,0 +1,51 @@
+# Read by live_test.go. Record with:
+#   go run ./scripts/record-maven-fixtures -out data/maven < internal/adapter/maven/testdata/live-artifacts.txt
+# The 40 artifacts of the slice 3 prototype's survey:
+org.apache.commons:commons-lang3
+com.google.guava:guava
+org.springframework:spring-core
+junit:junit
+log4j:log4j
+org.apache.logging.log4j:log4j-core
+commons-io:commons-io
+commons-logging:commons-logging
+commons-collections:commons-collections
+commons-lang:commons-lang
+ant:ant
+xerces:xercesImpl
+dom4j:dom4j
+javax.servlet:servlet-api
+org.hibernate:hibernate-core
+org.slf4j:slf4j-api
+com.fasterxml.jackson.core:jackson-databind
+org.jetbrains.kotlin:kotlin-stdlib
+io.netty:netty-all
+org.apache.httpcomponents:httpclient
+commons-httpclient:commons-httpclient
+org.mockito:mockito-core
+org.yaml:snakeyaml
+com.google.code.gson:gson
+mysql:mysql-connector-java
+org.postgresql:postgresql
+struts:struts
+velocity:velocity
+jdom:jdom
+asm:asm
+cglib:cglib
+hsqldb:hsqldb
+aopalliance:aopalliance
+javax.activation:activation
+org.apache.maven:maven-core
+org.scala-lang:scala-library
+com.squareup.okhttp3:okhttp
+io.projectreactor:reactor-core
+org.apache.tomcat.embed:tomcat-embed-core
+org.springframework.boot:spring-boot-starter-parent
+# Plugin group lists:
+org.apache.maven.plugins
+org.codehaus.mojo
+# Versions with files that maven-metadata.xml does not list:
+asm:asm:2.2.3
+hsqldb:hsqldb:1.8.0.5
+org.springframework:spring-core:2.0-rc1
+mysql:mysql-connector-java:8.0.7-dmr

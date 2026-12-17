@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+.policy > .line h1 { margin-right: auto }
+.policy .note, .policy small, .policy .lock { color: var(--muted) }
+.policy small { font-size: .9rem }
+.policy .saved { padding: .85rem 1rem; border-radius: 5px; background: var(--selected); color: var(--ok); font-weight: 600 }
+.policy .stack.tight { gap: .15rem }
+.policy .table-wrap { overflow-x: auto; box-shadow: var(--shadow); border-radius: var(--round); background: var(--paper) }
+.policy table { width: 100%; border-collapse: collapse; font-size: .93rem }
+.policy caption { caption-side: top; text-align: left; padding: .7rem .8rem; color: var(--muted); font-weight: 600 }
+.policy :is(th, td) { padding: .6rem .8rem; border-top: 1px solid var(--line); text-align: left; vertical-align: top }
+.policy thead th { color: var(--muted); font-size: .85rem; font-weight: 650; white-space: nowrap }
+.policy td small { display: block }
+.policy td button { white-space: nowrap }
+.policy .count { text-align: right; font-variant-numeric: tabular-nums }
+.policy tr.managed { background: var(--canvas) }
+.policy :is(.action, .effect) { display: inline-block; font-size: .85rem; border-radius: 4px; padding: .1rem .4rem; background: var(--canvas) }
+.policy :is(.action.allow, .effect.allow) { color: var(--ok) }
+.policy :is(.action.block, .effect.warn) { color: var(--warn); background: var(--soft) }
+.policy :is(.action.block_hard, .effect.block) { color: var(--danger); background: var(--alert) }
+.policy fieldset { margin: 0; min-width: 0 }
+.policy #rule-form fieldset { border: 1px solid var(--line); border-radius: .8rem; padding: .8rem }
+.policy legend { padding: 0 .3rem; font-weight: 700 }
+.policy fieldset.panel legend { font-size: 1.05rem; padding: 0 .4rem; margin-left: -.4rem }
+.policy fieldset[disabled] { background: var(--canvas) }
+.policy .check { display: flex; align-items: center; gap: .55rem; font-weight: 550 }
+.policy input[type=checkbox] { width: auto; padding: 0 }
+.policy .effects { border: 1px solid var(--line); border-radius: .8rem }
+.policy .dry-run code, .policy .rules code { overflow-wrap: anywhere }
+.policy .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 1rem; align-items: start }
+.policy .settings-grid > #thresholds, .policy .settings-grid > .save { grid-column: 1 / -1 }
+.policy .save button { justify-self: start }
+@media (max-width: 680px) {
+  .policy :is(th, td) { padding: .5rem }
+}
+.policy .versions { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1.25rem }
+.policy .versions dt { color: var(--muted) }
+.policy .versions dd { font-variant-numeric: tabular-nums }
+.policy #update progress { appearance: none; width: 100%; height: .6rem; border: 0; border-radius: 3px; background: var(--canvas); color: var(--ok) }
+.policy #update progress::-webkit-progress-bar { background: var(--canvas); border-radius: 3px }
+.policy #update progress::-webkit-progress-value { background: var(--ok); border-radius: 3px }
+.policy #update progress::-moz-progress-bar { background: var(--ok); border-radius: 3px }

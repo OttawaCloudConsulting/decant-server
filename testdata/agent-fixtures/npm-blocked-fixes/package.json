@@ -1,0 +1,10 @@
+{
+  "name": "npm-blocked-fixes",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"require('node:assert')(require('is-number')(1))\""
+  },
+  "dependencies": {
+    "is-number": "5.0.0"
+  }
+}

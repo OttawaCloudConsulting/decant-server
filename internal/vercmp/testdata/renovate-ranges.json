@@ -1,0 +1,552 @@
+[
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "44.112.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "41.64.0",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "44.155.7",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "40.1.0",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "44.43.0",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "41.74.2",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "39.239.0",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "42.95.10",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "43.278.3",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "44.199.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "32.135.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "42.94.5",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "40.0.0-next.23",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "39.46.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "34.36.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "35.69.3",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "35.31.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "43.126.0",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "45.8.0",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "",
+				"Fixed": "44.96.4",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "35.122.0",
+				"Fixed": "40.46.0",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "43.2.3",
+				"Fixed": "43.260.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "32.192.4",
+				"Fixed": "40.21.5",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "32.66.6",
+				"Fixed": "39.190.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "39.15.0",
+				"Fixed": "39.193.4",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "32.82.0",
+				"Fixed": "42.58.0",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "31.97.3",
+				"Fixed": "38.43.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "39.165.0",
+				"Fixed": "44.198.3",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "19.214.0",
+				"Fixed": "43.75.0",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "32.197.1",
+				"Fixed": "34.33.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "19.224.0",
+				"Fixed": "37.412.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "31.23.1",
+				"Fixed": "44.238.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "38.93.5",
+				"Fixed": "44.65.2",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "32.88.0",
+				"Fixed": "44.155.8",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "38.77.2",
+				"Fixed": "39.107.2",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "35.1.0",
+				"Fixed": "39.182.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "19.183.0",
+				"Fixed": "41.93.3",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "38.130.2",
+				"Fixed": "42.39.6",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "19.214.0",
+				"Fixed": "37.368.10",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "39.52.0",
+				"Fixed": "39.74.1",
+				"LastAffected": ""
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "32.13.0",
+				"Fixed": "",
+				"LastAffected": "32.201.2"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "34.119.1",
+				"Fixed": "",
+				"LastAffected": "42.92.5"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "34.139.0",
+				"Fixed": "",
+				"LastAffected": "44.188.3"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "34.48.0",
+				"Fixed": "",
+				"LastAffected": "38.55.3"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "32.200.0",
+				"Fixed": "",
+				"LastAffected": "35.43.0"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "39.193.0",
+				"Fixed": "",
+				"LastAffected": "41.151.0"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "39.222.2",
+				"Fixed": "",
+				"LastAffected": "41.0.0-next.19"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "19.238.5",
+				"Fixed": "",
+				"LastAffected": "44.17.4"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "19.231.11",
+				"Fixed": "",
+				"LastAffected": "43.76.1"
+			}
+		]
+	},
+	{
+		"All": false,
+		"Exact": null,
+		"Ranges": [
+			{
+				"Introduced": "34.71.0",
+				"Fixed": "",
+				"LastAffected": "42.12.0"
+			}
+		]
+	}
+]

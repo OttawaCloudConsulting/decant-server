@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.7.3",
+  "id": "MAL-DECANT-TEST-0004",
+  "summary": "Crafted malware record for decant tests: Ardalis.GuardClauses 1.0.1.0",
+  "details": "Not a real advisory. scripts/osv-mirror adds it to a local mirror of the OSV NuGet export, so that the third vertical slice can refuse a file the gateway has never seen. It lists 1.0.1.0 where nuget.org lists 1.0.1, as many real NuGet malware records write four parts, so the refusal depends on the NuGet comparer calling the two equal. It never reaches the real OSV bucket.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "NuGet",
+        "name": "Ardalis.GuardClauses",
+        "purl": "pkg:nuget/Ardalis.GuardClauses"
+      },
+      "versions": [
+        "1.0.1.0"
+      ]
+    }
+  ]
+}

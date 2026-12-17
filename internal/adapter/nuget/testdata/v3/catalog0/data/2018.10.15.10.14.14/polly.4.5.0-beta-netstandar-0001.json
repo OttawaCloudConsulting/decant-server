@@ -1,0 +1,330 @@
+{
+  "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json",
+  "@type": [
+    "PackageDetails",
+    "catalog:Permalink"
+  ],
+  "authors": "Example Maintainer, App vNext",
+  "catalog:commitId": "24a550c0-968e-42ae-bcf1-d29cf54adede",
+  "catalog:commitTimeStamp": "2018-10-15T10:14:14.859317Z",
+  "copyright": "Copyright © 2016, App vNext",
+  "created": "2016-09-06T20:49:28.003Z",
+  "description": "Trimmed from the recorded response.",
+  "iconUrl": "https://raw.github.com/App-vNext/Polly/master/Polly.png",
+  "id": "Polly",
+  "isPrerelease": true,
+  "language": "en-US",
+  "lastEdited": "2018-10-15T10:13:54.317Z",
+  "licenseUrl": "https://raw.github.com/App-vNext/Polly/master/LICENSE.txt",
+  "listed": true,
+  "packageHash": "WtSR53JMhvRDb8lMD/Il3btHBgjip7UxS2EEsw0uuiFX9mWQcikHq1OZzBREElvv980YibdrZdKVywuJQBbdDQ==",
+  "packageHashAlgorithm": "SHA512",
+  "packageSize": 613994,
+  "projectUrl": "https://github.com/App-vNext/Polly",
+  "published": "2016-09-06T20:49:28.003Z",
+  "releaseNotes": "Trimmed from the recorded response.",
+  "requireLicenseAcceptance": false,
+  "title": "Polly",
+  "verbatimVersion": "4.5.0-beta-netstandar-0001",
+  "version": "4.5.0-beta-netstandar-0001",
+  "dependencyGroups": [
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netframework0.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": ".NETFramework0.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/windows0.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": "Windows0.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/windowsphone0.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": "WindowsPhone0.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/windowsphoneapp0.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": "WindowsPhoneApp0.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/monoandroid0.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": "MonoAndroid0.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/monotouch0.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": "MonoTouch0.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/xamarin.ios0.0",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": "Xamarin.iOS0.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netportable0.0-profile259",
+      "@type": "PackageDependencyGroup",
+      "targetFramework": ".NETPortable0.0-Profile259"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netstandard1.0",
+      "@type": "PackageDependencyGroup",
+      "dependencies": [
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netstandard1.0/system.resources.resourcemanager",
+          "@type": "PackageDependency",
+          "id": "System.Resources.ResourceManager",
+          "range": "[4.0.1, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netstandard1.0/system.diagnostics.debug",
+          "@type": "PackageDependency",
+          "id": "System.Diagnostics.Debug",
+          "range": "[4.0.11, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netstandard1.0/system.linq",
+          "@type": "PackageDependency",
+          "id": "System.Linq",
+          "range": "[4.1.0, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netstandard1.0/system.threading",
+          "@type": "PackageDependency",
+          "id": "System.Threading",
+          "range": "[4.0.11, )"
+        }
+      ],
+      "targetFramework": ".NETStandard1.0"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netplatform5.0",
+      "@type": "PackageDependencyGroup",
+      "dependencies": [
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netplatform5.0/system.collections",
+          "@type": "PackageDependency",
+          "id": "System.Collections",
+          "range": "[4.0.0, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netplatform5.0/system.diagnostics.debug",
+          "@type": "PackageDependency",
+          "id": "System.Diagnostics.Debug",
+          "range": "[4.0.0, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netplatform5.0/system.linq",
+          "@type": "PackageDependency",
+          "id": "System.Linq",
+          "range": "[4.0.0, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netplatform5.0/system.runtime",
+          "@type": "PackageDependency",
+          "id": "System.Runtime",
+          "range": "[4.0.0, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netplatform5.0/system.threading",
+          "@type": "PackageDependency",
+          "id": "System.Threading",
+          "range": "[4.0.0, )"
+        },
+        {
+          "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#dependencygroup/.netplatform5.0/system.threading.tasks",
+          "@type": "PackageDependency",
+          "id": "System.Threading.Tasks",
+          "range": "[4.0.0, )"
+        }
+      ],
+      "targetFramework": ".NETPlatform5.0"
+    }
+  ],
+  "packageEntries": [
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#Polly.nuspec",
+      "@type": "PackageEntry",
+      "compressedLength": 2049,
+      "fullName": "Polly.nuspec",
+      "length": 6419,
+      "name": "Polly.nuspec"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/net35/Polly.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 25134,
+      "fullName": "lib/net35/Polly.dll",
+      "length": 64512,
+      "name": "Polly.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/net35/Polly.pdb",
+      "@type": "PackageEntry",
+      "compressedLength": 40704,
+      "fullName": "lib/net35/Polly.pdb",
+      "length": 226816,
+      "name": "Polly.pdb"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/net35/Polly.XML",
+      "@type": "PackageEntry",
+      "compressedLength": 9148,
+      "fullName": "lib/net35/Polly.XML",
+      "length": 143349,
+      "name": "Polly.XML"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/net40/Polly.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 25182,
+      "fullName": "lib/net40/Polly.dll",
+      "length": 64512,
+      "name": "Polly.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/net40/Polly.pdb",
+      "@type": "PackageEntry",
+      "compressedLength": 40685,
+      "fullName": "lib/net40/Polly.pdb",
+      "length": 226816,
+      "name": "Polly.pdb"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/net40/Polly.XML",
+      "@type": "PackageEntry",
+      "compressedLength": 9148,
+      "fullName": "lib/net40/Polly.XML",
+      "length": 143349,
+      "name": "Polly.XML"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/net45/Polly.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 54567,
+      "fullName": "lib/net45/Polly.dll",
+      "length": 158208,
+      "name": "Polly.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/net45/Polly.pdb",
+      "@type": "PackageEntry",
+      "compressedLength": 80933,
+      "fullName": "lib/net45/Polly.pdb",
+      "length": 484864,
+      "name": "Polly.pdb"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/net45/Polly.XML",
+      "@type": "PackageEntry",
+      "compressedLength": 11143,
+      "fullName": "lib/net45/Polly.XML",
+      "length": 310320,
+      "name": "Polly.XML"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/netstandard1.0/Polly.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 55388,
+      "fullName": "lib/netstandard1.0/Polly.dll",
+      "length": 159744,
+      "name": "Polly.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/netstandard1.0/Polly.pdb",
+      "@type": "PackageEntry",
+      "compressedLength": 82828,
+      "fullName": "lib/netstandard1.0/Polly.pdb",
+      "length": 493056,
+      "name": "Polly.pdb"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/netstandard1.0/Polly.XML",
+      "@type": "PackageEntry",
+      "compressedLength": 12846,
+      "fullName": "lib/netstandard1.0/Polly.XML",
+      "length": 319957,
+      "name": "Polly.XML"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/portable-net45%2Bnetcore45%2Bwpa81%2Bwp8/Polly.dll",
+      "@type": "PackageEntry",
+      "compressedLength": 55388,
+      "fullName": "lib/portable-net45%2Bnetcore45%2Bwpa81%2Bwp8/Polly.dll",
+      "length": 159744,
+      "name": "Polly.dll"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/portable-net45%2Bnetcore45%2Bwpa81%2Bwp8/Polly.pdb",
+      "@type": "PackageEntry",
+      "compressedLength": 82828,
+      "fullName": "lib/portable-net45%2Bnetcore45%2Bwpa81%2Bwp8/Polly.pdb",
+      "length": 493056,
+      "name": "Polly.pdb"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#lib/portable-net45%2Bnetcore45%2Bwpa81%2Bwp8/Polly.XML",
+      "@type": "PackageEntry",
+      "compressedLength": 12846,
+      "fullName": "lib/portable-net45%2Bnetcore45%2Bwpa81%2Bwp8/Polly.XML",
+      "length": 319957,
+      "name": "Polly.XML"
+    },
+    {
+      "@id": "https://api.nuget.org/v3/catalog0/data/2018.10.15.10.14.14/polly.4.5.0-beta-netstandar-0001.json#.signature.p7s",
+      "@type": "PackageEntry",
+      "compressedLength": 9466,
+      "fullName": ".signature.p7s",
+      "length": 9466,
+      "name": ".signature.p7s"
+    }
+  ],
+  "tags": [
+    "Exception",
+    "Handling",
+    "Policy",
+    "Retry",
+    "Wait",
+    "Circuit",
+    "Breaker"
+  ],
+  "@context": {
+    "@vocab": "http://schema.nuget.org/schema#",
+    "catalog": "http://schema.nuget.org/catalog#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "dependencies": {
+      "@id": "dependency",
+      "@container": "@set"
+    },
+    "dependencyGroups": {
+      "@id": "dependencyGroup",
+      "@container": "@set"
+    },
+    "packageEntries": {
+      "@id": "packageEntry",
+      "@container": "@set"
+    },
+    "supportedFrameworks": {
+      "@id": "supportedFramework",
+      "@container": "@set"
+    },
+    "tags": {
+      "@id": "tag",
+      "@container": "@set"
+    },
+    "published": {
+      "@type": "xsd:dateTime"
+    },
+    "created": {
+      "@type": "xsd:dateTime"
+    },
+    "lastEdited": {
+      "@type": "xsd:dateTime"
+    },
+    "catalog:commitTimeStamp": {
+      "@type": "xsd:dateTime"
+    }
+  }
+}

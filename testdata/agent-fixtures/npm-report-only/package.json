@@ -1,0 +1,10 @@
+{
+  "name": "npm-report-only",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"import('yocto-queue').then(({default: Queue}) => new Queue().enqueue(1))\""
+  },
+  "dependencies": {
+    "yocto-queue": "1.1.0"
+  }
+}

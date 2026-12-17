@@ -1,0 +1,10 @@
+{
+  "name": "npm-critical",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"require('node:assert').equal(require('picocolors').createColors(false).red('ok'),'ok')\""
+  },
+  "dependencies": {
+    "picocolors": "1.1.0"
+  }
+}

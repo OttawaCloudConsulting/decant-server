@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-medium",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic medium advisory for Decant tests",
+  "database_specific": {"severity": "MEDIUM"},
+  "affected": [{"package": {"ecosystem": "npm", "name": "ms"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.1.3"}]}]}]
+}

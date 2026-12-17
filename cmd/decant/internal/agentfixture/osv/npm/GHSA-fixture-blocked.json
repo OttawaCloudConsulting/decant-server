@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-blocked",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic blocked advisory for Decant tests",
+  "database_specific": {"severity": "CRITICAL"},
+  "affected": [{"package": {"ecosystem": "npm", "name": "is-number"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "6.0.0"}, {"introduced": "6.0.1"}, {"fixed": "7.0.0"}]}]}]
+}

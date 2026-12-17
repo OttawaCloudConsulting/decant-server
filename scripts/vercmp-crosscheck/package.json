@@ -1,0 +1,8 @@
+{
+  "name": "vercmp-crosscheck-oracle",
+  "private": true,
+  "description": "Node semver, the oracle that scripts/vercmp-crosscheck checks internal/vercmp against",
+  "dependencies": {
+    "semver": "7.8.6"
+  }
+}
