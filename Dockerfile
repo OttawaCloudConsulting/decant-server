@@ -21,7 +21,7 @@ ENV CGO_ENABLED=0
 RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -X main.releaseVersion=${VERSION}" -o /out/decant ./cmd/decant && \
     go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" -o /out/cache-inventory ./scripts/cache-inventory && \
-    mkdir -p /rootfs/tmp && mkdir -p -m 0700 /rootfs/var/lib/decant && chmod 1777 /rootfs/tmp
+    mkdir -p /rootfs/tmp /rootfs/var/lib/decant && chmod 0700 /rootfs/var/lib/decant && chmod 1777 /rootfs/tmp
 COPY scripts/image/licences.sh /licences.sh
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /licenses/decant/
 COPY LICENSES /licenses/decant/LICENSES
