@@ -12,7 +12,6 @@ format = "UDZO"
 filesystem = "HFS+"
 files = [application]
 symlinks = {"Applications": "/Applications"}
-hide_extensions = [appname]
 icon = os.path.join(application, "Contents", "Resources", "Decant.icns")
 
 # dmgbuild combines background.png with the background@2x.png beside it for Retina screens.
