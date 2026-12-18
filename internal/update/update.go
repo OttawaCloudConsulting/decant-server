@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package update checks GitHub Releases for a newer Decant Desktop, downloads and verifies it,
-// and swaps it in for the installed app. It uses only the standard library.
+// and swaps it in for the installed app: Decant.app on macOS, or the AppImage on x86_64 Linux.
+// It uses only the standard library.
 package update
 
 import (
@@ -29,8 +30,9 @@ const (
 	// DefaultFeed is the GitHub API root of the repository that publishes Decant Desktop.
 	DefaultFeed = "https://api.github.com/repos/OttawaCloudConsulting/decant-server"
 
-	zipName  = "Decant-macOS.zip"
-	bundleID = "com.ottawacloudconsulting.decant"
+	zipName      = "Decant-macOS.zip"
+	appImageName = "Decant-Linux-x86_64.AppImage"
+	bundleID     = "com.ottawacloudconsulting.decant"
 
 	checkEvery   = time.Hour
 	maxRelease   = 1 << 20
@@ -112,6 +114,8 @@ type Manager struct {
 
 	// Replaced by tests, which run on any platform.
 	goos       string
+	goarch     string
+	getenv     func(string) string
 	executable func() (string, error)
 	extract    func(ctx context.Context, zip, dest string) error
 	verify     func(ctx context.Context, app, version string) error
@@ -130,7 +134,10 @@ type Manager struct {
 
 // New clears whatever an earlier run left in cfg.Dir, except a finished download of a newer
 // version. It never touches the network.
-func New(cfg Config) (*Manager, error) {
+func New(cfg Config) (*Manager, error) { return newOn(cfg, runtime.GOOS, runtime.GOARCH) }
+
+// newOn is New for a given platform, so tests can stand in for any of them.
+func newOn(cfg Config, goos, goarch string) (*Manager, error) {
 	if cfg.Feed == "" {
 		cfg.Feed = DefaultFeed
 	}
@@ -139,10 +146,14 @@ func New(cfg Config) (*Manager, error) {
 		return nil, errors.New("update: a feed URL and an absolute directory that is not a filesystem root are required")
 	}
 	m := &Manager{
-		cfg: cfg, feed: feed, goos: runtime.GOOS,
+		cfg: cfg, feed: feed, goos: goos, goarch: goarch, getenv: os.Getenv,
 		executable: os.Executable, extract: dittoExtract, verify: codesignVerify, start: startDetached,
 		opener: "/usr/bin/open", pid: os.Getpid, owned: ownedByUser, quitDelay: 400 * time.Millisecond, giveUp: 90 * time.Second,
 		st: Status{Current: cfg.Version, State: StateUnknown},
+	}
+	if goos == "linux" {
+		// The helper runs the new AppImage itself to reopen Decant.
+		m.extract, m.verify, m.opener = stageAppImage, appImageVerify, "/usr/bin/env"
 	}
 	m.ctx, m.stop = context.WithCancel(context.Background())
 	m.client = cfg.Client
@@ -251,9 +262,21 @@ func (m *Manager) newer(tag string) bool {
 	return !ok || current.less(latest)
 }
 
+// assetName is the release file this platform installs, or "" when Decant cannot update itself here.
+func (m *Manager) assetName() string {
+	switch {
+	case m.goos == "darwin":
+		return zipName
+	case m.goos == "linux" && m.goarch == "amd64":
+		return appImageName
+	}
+	return ""
+}
+
 func (m *Manager) zip(rel *release) asset {
+	name := m.assetName()
 	for _, a := range rel.Assets {
-		if a.Name == zipName {
+		if name != "" && a.Name == name {
 			return a
 		}
 	}
@@ -272,14 +295,19 @@ func (m *Manager) latest(ctx context.Context) (*release, error) {
 	if rel.Draft || rel.Prerelease || !releaseTag.MatchString(rel.Tag) {
 		return nil, fmt.Errorf("the latest release %q is not a version Decant can install", rel.Tag)
 	}
+	name := m.assetName()
+	if name == "" {
+		// The blocker says this system cannot update itself. The newer version is still worth showing.
+		return &rel, nil
+	}
 	var sum, zip bool
 	for _, a := range rel.Assets {
 		ok := a.State == "" || a.State == "uploaded"
-		sum = sum || ok && a.Name == zipName+".sha256"
-		zip = zip || ok && a.Name == zipName
+		sum = sum || ok && a.Name == name+".sha256"
+		zip = zip || ok && a.Name == name
 	}
 	if !sum || !zip {
-		return nil, fmt.Errorf("release %s has no macOS download", rel.Tag)
+		return nil, fmt.Errorf("release %s has no %s", rel.Tag, name)
 	}
 	return &rel, nil
 }
@@ -328,10 +356,13 @@ func (m *Manager) blocker() string {
 	return why
 }
 
-// target is the app bundle that is running, as long as Decant may replace it.
+// target is the app bundle or AppImage that is running, as long as Decant may replace it.
 func (m *Manager) target() (string, string) {
-	if m.goos != "darwin" {
-		return "", "Updates install on macOS only."
+	switch {
+	case m.goos == "linux" && m.assetName() != "":
+		return m.appImageTarget()
+	case m.goos != "darwin":
+		return "", "Decant cannot update itself on this system. Download the new version from the release page."
 	}
 	exe, err := m.executable()
 	if err == nil {
@@ -351,25 +382,75 @@ func (m *Manager) target() (string, string) {
 	if !m.owned(app) {
 		return "", "Decant.app belongs to another user, so Decant cannot replace it. Install Decant from the disk image to update."
 	}
-	probe, err := os.CreateTemp(filepath.Dir(app), ".decant-update-*")
-	if err != nil {
+	if !writable(filepath.Dir(app)) {
 		return "", "Decant cannot write to " + filepath.Dir(app) + ". Move Decant to Applications to update."
+	}
+	return app, ""
+}
+
+// appImageTarget is the AppImage file that started this Decant. The AppImage runtime sets
+// APPIMAGE to that file and APPDIR to where it mounted or unpacked it. A Decant started some
+// other way can inherit both from a parent, so the running program must sit inside APPDIR.
+func (m *Manager) appImageTarget() (string, string) {
+	const notAppImage = "This copy of Decant is not running from its AppImage, so it cannot update itself. Download " + appImageName + " to update."
+	image, appDir := m.getenv("APPIMAGE"), m.getenv("APPDIR")
+	if !filepath.IsAbs(image) || !filepath.IsAbs(appDir) {
+		return "", notAppImage
+	}
+	exe, err := m.executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err == nil {
+		appDir, err = filepath.EvalSymlinks(appDir)
+	}
+	if err != nil {
+		return "", notAppImage
+	}
+	if rel, err := filepath.Rel(appDir, exe); err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", notAppImage
+	}
+	image, err = filepath.EvalSymlinks(image)
+	if err != nil {
+		return "", "Decant cannot find its AppImage."
+	}
+	if info, err := os.Stat(image); err != nil || !info.Mode().IsRegular() {
+		return "", notAppImage
+	}
+	if !m.owned(image) {
+		return "", "The AppImage belongs to another user, so Decant cannot replace it. Download " + appImageName + " to a folder you own to update."
+	}
+	if !writable(filepath.Dir(image)) {
+		return "", "Decant cannot write to " + filepath.Dir(image) + ". Move the AppImage to a folder you own to update."
+	}
+	return image, ""
+}
+
+// writable reports whether Decant can create files in dir, where the helper puts the new copy.
+func writable(dir string) bool {
+	probe, err := os.CreateTemp(dir, ".decant-update-*")
+	if err != nil {
+		return false
 	}
 	probe.Close()
 	os.Remove(probe.Name())
-	return app, ""
+	return true
 }
 
 func (m *Manager) versionDir(v string) string { return filepath.Join(m.cfg.Dir, v) }
 
 // downloaded reports whether a finished, matching download of rel is on disk.
 func (m *Manager) downloaded(rel *release) bool {
+	name := m.assetName()
+	if name == "" {
+		return false
+	}
 	dir := m.versionDir(strings.TrimPrefix(rel.Tag, "v"))
-	want, err := os.ReadFile(filepath.Join(dir, zipName+".sha256"))
+	want, err := os.ReadFile(filepath.Join(dir, name+".sha256"))
 	if err != nil {
 		return false
 	}
-	got, err := fileSum(filepath.Join(dir, zipName))
+	got, err := fileSum(filepath.Join(dir, name))
 	if err != nil || got != strings.TrimSpace(string(want)) {
 		return false
 	}
@@ -389,6 +470,7 @@ func (m *Manager) sweep() {
 		return
 	}
 	current, known := parseVersion(m.cfg.Version)
+	name := m.assetName()
 	for _, e := range entries {
 		path := filepath.Join(m.cfg.Dir, e.Name())
 		v, ok := parseVersion(e.Name())
@@ -398,7 +480,7 @@ func (m *Manager) sweep() {
 		}
 		files, _ := os.ReadDir(path)
 		for _, f := range files {
-			if f.Name() != zipName && f.Name() != zipName+".sha256" {
+			if name == "" || f.Name() != name && f.Name() != name+".sha256" {
 				os.RemoveAll(filepath.Join(path, f.Name()))
 			}
 		}
@@ -437,12 +519,14 @@ func (m *Manager) download(rel *release) {
 
 func (m *Manager) fetch(rel *release) error {
 	version := strings.TrimPrefix(rel.Tag, "v")
+	name := m.assetName()
 	var zip, sum asset
 	for _, a := range rel.Assets {
-		switch a.Name {
-		case zipName:
+		switch {
+		case name == "":
+		case a.Name == name:
 			zip = a
-		case zipName + ".sha256":
+		case a.Name == name+".sha256":
 			sum = a
 		}
 	}
@@ -455,7 +539,7 @@ func (m *Manager) fetch(rel *release) error {
 	if err != nil {
 		return err
 	}
-	want, err := parseSum(string(text))
+	want, err := parseSum(string(text), name)
 	if err != nil {
 		return err
 	}
@@ -476,7 +560,7 @@ func (m *Manager) fetch(rel *release) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	part := filepath.Join(dir, zipName+".part")
+	part := filepath.Join(dir, name+".part")
 	fail := func(err error) error {
 		os.RemoveAll(dir)
 		return err
@@ -488,10 +572,10 @@ func (m *Manager) fetch(rel *release) error {
 	if got != want {
 		return fail(errors.New("the download does not match its checksum"))
 	}
-	if err := os.WriteFile(filepath.Join(dir, zipName+".sha256"), []byte(got), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name+".sha256"), []byte(got), 0o600); err != nil {
 		return fail(err)
 	}
-	if err := os.Rename(part, filepath.Join(dir, zipName)); err != nil {
+	if err := os.Rename(part, filepath.Join(dir, name)); err != nil {
 		return fail(err)
 	}
 	return nil
@@ -545,8 +629,9 @@ func (m *Manager) save(a asset, path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), out.Close()
 }
 
-// parseSum reads the sha256 file that shasum writes: a hex digest, then the file name.
-func parseSum(text string) (string, error) {
+// parseSum reads the sha256 file that shasum or sha256sum writes for name: a hex digest, then
+// the file name.
+func parseSum(text, name string) (string, error) {
 	fields := strings.Fields(text)
 	if len(fields) == 0 || len(fields) > 2 || len(fields[0]) != 64 {
 		return "", errors.New("the checksum file is unreadable")
@@ -555,7 +640,7 @@ func parseSum(text string) (string, error) {
 	if _, err := hex.DecodeString(sum); err != nil {
 		return "", errors.New("the checksum file is unreadable")
 	}
-	if len(fields) == 2 && strings.TrimPrefix(fields[1], "*") != zipName {
+	if len(fields) == 2 && strings.TrimPrefix(fields[1], "*") != name {
 		return "", errors.New("the checksum file is for another download")
 	}
 	return sum, nil
@@ -574,7 +659,7 @@ func fileSum(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Install replaces the running app with the downloaded one. It extracts and checks the new app,
+// Install replaces the running app with the downloaded one. It stages and checks the new app,
 // starts a helper that waits for Decant to exit, and then asks Decant to quit. The helper
 // swaps the app, reopens it and deletes the download and the staged copy.
 func (m *Manager) Install() error {
@@ -642,10 +727,14 @@ func (m *Manager) stage(rel *release) error {
 		os.RemoveAll(staged)
 		return err
 	}
-	if err := m.extract(m.ctx, filepath.Join(dir, zipName), staged); err != nil {
+	name := m.assetName()
+	if err := m.extract(m.ctx, filepath.Join(dir, name), staged); err != nil {
 		return fail(fmt.Errorf("could not unpack it: %w", err))
 	}
 	next := filepath.Join(staged, "Decant.app")
+	if name == appImageName {
+		next = filepath.Join(staged, appImageName)
+	}
 	if err := m.verify(m.ctx, next, version); err != nil {
 		return fail(fmt.Errorf("the new app failed its checks: %w", err))
 	}
@@ -679,4 +768,67 @@ func codesignVerify(ctx context.Context, app, version string) error {
 		return fmt.Errorf("its signature is invalid: %s", strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// stageAppImage copies the downloaded AppImage into dest as an executable for the helper to
+// move into place.
+func stageAppImage(_ context.Context, src, dest string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(filepath.Join(dest, appImageName), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// appImageVerify checks that path is a Decant AppImage of the expected version: an ELF program
+// with the AppImage type 2 mark that prints version when run with -version.
+func appImageVerify(ctx context.Context, path, version string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	head := make([]byte, 11)
+	_, err = io.ReadFull(f, head)
+	f.Close()
+	if err != nil || string(head[:4]) != "\x7fELF" || string(head[8:]) != "AI\x02" {
+		return errors.New("it is not an AppImage")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-version")
+	cmd.Env = withoutAppImageEnv(os.Environ())
+	// The AppImage runtime's mount helper can hold the output open for a moment after it exits.
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("it did not run: %w", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != version {
+		return fmt.Errorf("it is version %q, not %q", got, version)
+	}
+	return nil
+}
+
+// withoutAppImageEnv drops what the running AppImage's runtime set, so a program Decant starts
+// does not take this AppImage for its own. APPIMAGE_EXTRACT_AND_RUN stays: it says how this
+// system runs AppImages.
+func withoutAppImageEnv(env []string) []string {
+	kept := env[:0:0]
+	for _, kv := range env {
+		switch name, _, _ := strings.Cut(kv, "="); name {
+		case "APPIMAGE", "APPDIR", "ARGV0", "OWD":
+		default:
+			kept = append(kept, kv)
+		}
+	}
+	return kept
 }

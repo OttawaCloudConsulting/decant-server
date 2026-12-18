@@ -8,6 +8,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -356,6 +357,11 @@ func TestDesktopArguments(t *testing.T) {
 		got, err := parseDesktopArgs(strings.Fields(test.args))
 		if got != test.want || (err != nil) != (test.want == 0) {
 			t.Errorf("%q gave %d, %v", test.args, got, err)
+		}
+	}
+	for _, args := range []string{"-version", "-port 4875 -version"} {
+		if _, err := parseDesktopArgs(strings.Fields(args)); !errors.Is(err, errShowVersion) {
+			t.Errorf("%q gave %v", args, err)
 		}
 	}
 }

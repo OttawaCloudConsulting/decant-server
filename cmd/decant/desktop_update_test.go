@@ -18,7 +18,9 @@ func TestDesktopUpdatesStayInTheWindow(t *testing.T) {
 	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"tag_name":"v9.9.9","html_url":"https://example.test/r","assets":[
 			{"name":"Decant-macOS.zip","size":1,"browser_download_url":"https://github.com/x","state":"uploaded"},
-			{"name":"Decant-macOS.zip.sha256","size":83,"browser_download_url":"https://github.com/y","state":"uploaded"}]}`))
+			{"name":"Decant-macOS.zip.sha256","size":83,"browser_download_url":"https://github.com/y","state":"uploaded"},
+			{"name":"Decant-Linux-x86_64.AppImage","size":1,"browser_download_url":"https://github.com/x","state":"uploaded"},
+			{"name":"Decant-Linux-x86_64.AppImage.sha256","size":95,"browser_download_url":"https://github.com/y","state":"uploaded"}]}`))
 	}))
 	defer feed.Close()
 	cfg := desktopTestConfig(t, http.NotFound)
