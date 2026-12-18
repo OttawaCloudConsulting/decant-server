@@ -4,10 +4,11 @@ Decant is a self-hosted package gateway. It caches upstream artifacts and applie
 
 ## Get started
 
-- **macOS** — [Build the desktop app](https://ottawacloudconsulting.github.io/decant-docs/desktop/) and try a local npm pull.
-- **Using the Mac app** — Follow the [user guide](https://ottawacloudconsulting.github.io/decant-docs/desktop-guide/) to route package pulls through Decant and respond when it blocks a vulnerable package.
-- **Linux** — [Run the container](https://ottawacloudconsulting.github.io/decant-docs/container/) with persistent storage and configure the first administrator.
-- **Operations** — Read the [operator guides](https://ottawacloudconsulting.github.io/decant-docs/) before routing clients through the gateway. Check failure modes and data freshness for each ecosystem.
+- **macOS desktop app** — Use the [macOS desktop guide](https://ottawacloudconsulting.github.io/decant-docs/desktop/) to build, install, and update the app and try a local npm pull. To skip building, download the disk image from [Releases](https://github.com/OttawaCloudConsulting/decant-server/releases).
+- **Linux desktop app (x86_64)** — Use the [Linux desktop guide](https://ottawacloudconsulting.github.io/decant-docs/desktop-linux/) to check what your computer needs, download or build the app, run it, and update it. To skip building, download `Decant-Linux-x86_64.AppImage` (a single-file Linux app) from [Releases](https://github.com/OttawaCloudConsulting/decant-server/releases).
+- **Using the desktop app** — Follow the [desktop user guide](https://ottawacloudconsulting.github.io/decant-docs/desktop-guide/) on macOS or Linux to route package pulls through Decant and respond when it blocks a vulnerable package.
+- **Linux container (server)** — Run Decant as a server with the [container guide](https://ottawacloudconsulting.github.io/decant-docs/container/), which covers persistent storage and setting up the first administrator.
+- **Operations** — Read the [operator guides](https://ottawacloudconsulting.github.io/decant-docs/) before routing clients through the gateway; they cover failure modes and data freshness for each ecosystem.
 
 ## Build from source
 
