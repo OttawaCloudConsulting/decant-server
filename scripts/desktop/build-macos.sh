@@ -11,6 +11,16 @@
 # Writes to dist/: Decant.app, Decant-macOS.dmg (the installer), and Decant-macOS.zip (what the
 # in-app updater downloads), each with a .sha256 file. Attach the dmg, zip and checksum files to
 # the GitHub release.
+#
+# Signing. Without these variables the app is signed ad hoc and the dmg is not signed, as in CI,
+# which holds no secrets. Gatekeeper then blocks a downloaded copy until the user allows it.
+#   DECANT_SIGN_IDENTITY   A Developer ID Application identity in the keychain, such as
+#                          "Developer ID Application: Ottawa Cloud Consulting Inc. (TK9UMMPVT4)".
+#                          Signs the app with the hardened runtime and a secure timestamp, and
+#                          signs the dmg.
+#   DECANT_NOTARY_PROFILE  A notarytool keychain profile (xcrun notarytool store-credentials).
+#                          Notarizes the app and the dmg and staples the tickets to them, so
+#                          Gatekeeper accepts both, even offline. Needs DECANT_SIGN_IDENTITY.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if [[ $(uname -s) != Darwin ]]; then
@@ -21,6 +31,29 @@ if [[ $# -gt 1 ]]; then
     echo "Usage: $0 [vMAJOR.MINOR.PATCH]" >&2
     exit 2
 fi
+identity=${DECANT_SIGN_IDENTITY:-}
+notary=${DECANT_NOTARY_PROFILE:-}
+if [[ -n $notary && -z $identity ]]; then
+    echo "DECANT_NOTARY_PROFILE needs DECANT_SIGN_IDENTITY: Apple notarizes only Developer ID signed code." >&2
+    exit 2
+fi
+
+# notarize submits a zip or dmg to Apple's notary service, waits for the verdict and fails
+# unless Apple accepted it.
+notarize() {
+    local result status
+    if ! result=$(xcrun notarytool submit "$1" --keychain-profile "$notary" --wait --output-format json); then
+        echo "notarytool could not submit $1: $result" >&2
+        exit 1
+    fi
+    status=$(plutil -extract status raw -o - - <<<"$result" 2>/dev/null || true)
+    if [[ $status != Accepted ]]; then
+        echo "Apple did not accept $1 for notarization: $result" >&2
+        echo "Read why with: xcrun notarytool log <id> --keychain-profile $notary" >&2
+        exit 1
+    fi
+    echo "Notarized $1: $result"
+}
 version=""
 ldflags=()
 if [[ $# -eq 1 ]]; then
@@ -69,7 +102,11 @@ for skill in "${skills[@]}"; do
     cp "cmd/decant/skills/$skill/SKILL.md" "$resources/skills/$skill/"
 done
 bash scripts/image/licences.sh "$resources/licences" "$tmp/arm64" "$tmp/amd64"
-codesign --force --sign - "$app"
+if [[ -n $identity ]]; then
+    codesign --force --timestamp --options runtime --sign "$identity" "$app"
+else
+    codesign --force --sign - "$app"
+fi
 codesign --verify --strict "$app"
 # Check both slices without launching the Intel build under Rosetta on Apple silicon.
 lipo "$app/Contents/MacOS/Decant" -verify_arch arm64
@@ -78,6 +115,14 @@ if [[ $(plutil -extract LSRequiresNativeExecution raw -expect bool -o - "$app/Co
     echo "Decant.app must require native execution." >&2
     exit 1
 fi
+if [[ -n $notary ]]; then
+    ditto -c -k --keepParent "$app" "$tmp/notarize.zip"
+    notarize "$tmp/notarize.zip"
+    xcrun stapler staple "$app"
+    xcrun stapler validate "$app"
+    spctl --assess --type execute --verbose=2 "$app"
+fi
+# The zip and the dmg are made from here on, so both hold the stapled app.
 ditto -c -k --keepParent "$app" "$tmp/Decant-macOS.zip"
 
 # The installer is a disk image whose window shows the app, an Applications shortcut and an
@@ -93,6 +138,16 @@ fi
 mkdir "$mount"
 "$tmp/dmgbuild/bin/dmgbuild" -s scripts/desktop/dmg/settings.py -D "app=$app" \
     -D "background=$PWD/scripts/desktop/dmg/background.png" Decant "$tmp/Decant-macOS.dmg"
+if [[ -n $identity ]]; then
+    codesign --force --timestamp --sign "$identity" "$tmp/Decant-macOS.dmg"
+    codesign --verify --strict "$tmp/Decant-macOS.dmg"
+fi
+if [[ -n $notary ]]; then
+    notarize "$tmp/Decant-macOS.dmg"
+    xcrun stapler staple "$tmp/Decant-macOS.dmg"
+    xcrun stapler validate "$tmp/Decant-macOS.dmg"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$tmp/Decant-macOS.dmg"
+fi
 # Open the image as a user would, and check the app and the window layout on it.
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount" "$tmp/Decant-macOS.dmg"
 codesign --verify --strict "$mount/Decant.app"
