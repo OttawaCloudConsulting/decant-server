@@ -253,6 +253,31 @@ jobs:
             ${{ steps.goenv.outputs.gocache }}
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
+  # Builds the Linux AppImage in a pinned Ubuntu 22.04 container, checks the Linux desktop build
+  # (it links different Wails code than macOS), and opens the AppImage on Ubuntu, Debian, Fedora
+  # and Arch, with and without FUSE. Runs whenever the macOS desktop job does.
+  desktop-linux:
+    needs: [preflight]
+    if: needs.preflight.outputs.run_desktop == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the AppImage
+        run: scripts/desktop/build-linux.sh
+
+      - name: Check the Linux desktop entry point and dependencies
+        run: |
+          docker run --rm --volume "$PWD:/src:ro" \
+            --volume decant-linux-gomod:/root/go/pkg/mod --volume decant-linux-gocache:/root/.cache/go-build \
+            decant-linux-build /src/scripts/desktop/linux/check.sh
+
+      - name: Open the AppImage on mainstream distributions
+        run: scripts/desktop/test-linux.sh
+
   image:
     needs: [preflight]
     if: github.event_name == 'pull_request' && needs.preflight.outputs.run_image == 'true'

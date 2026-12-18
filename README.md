@@ -19,7 +19,14 @@ go build -o bin/decant ./cmd/decant
 go test ./...
 ```
 
-On a Mac, `scripts/desktop/build-macos.sh [vX.Y.Z]` builds `dist/Decant.app`, the `Decant-macOS.dmg` installer and the `Decant-macOS.zip` that the app's Settings update section downloads. See [installer and in-app updates](docs/go-core-architecture.md#installer-and-in-app-updates).
+Decant Desktop (the desktop app) has separate build scripts for macOS and Linux:
+
+- **macOS:** On a Mac, run `scripts/desktop/build-macos.sh [vX.Y.Z]` to build `dist/Decant.app`, the `Decant-macOS.dmg` disk image installer, and `Decant-macOS.zip` (the archive downloaded by the app's Settings screen for in-app updates).
+- **Linux:** On an `x86_64` machine with Docker, run `scripts/desktop/build-linux.sh [vMAJOR.MINOR.PATCH]` to build an AppImage (a single-file Linux application that runs without installation), writing `dist/Decant-Linux-x86_64.AppImage` and its `sha256sum` checksum file `dist/Decant-Linux-x86_64.AppImage.sha256`. Passing a release tag such as `v0.15.0` stamps that version into the app; omitting it produces a development build. The build runs inside a pinned Ubuntu 22.04 container so the output runs on Ubuntu 22.04 and newer distributions.
+
+The Linux AppImage uses the system's WebKitGTK 4.1 library (`libwebkit2gtk-4.1-0` on Debian and Ubuntu) instead of bundling it. When that library is missing, starting the app prints the install command for the distribution (and shows it in a dialog when available) and exits. Its static runtime includes Filesystem in Userspace (FUSE) support, so it does not require `libfuse2`, though mounting the AppImage normally still needs the setuid `fusermount3` helper from the `fuse3` package on the host. Without a working FUSE mount, such as in a container, set `APPIMAGE_EXTRACT_AND_RUN=1` to run the AppImage without mounting it. Following X Desktop Group (XDG) Base Directory conventions, the Linux app stores its database (`desktop.db`) and package cache (`blobs/`) in `$XDG_DATA_HOME/decant` (`~/.local/share/decant` by default), its Trivy vulnerability database in `$XDG_CACHE_HOME/decant/trivy` (`~/.cache/decant/trivy` by default), and reserves `$XDG_CACHE_HOME/decant/update` (`~/.cache/decant/update` by default) for update downloads. After building, run `scripts/desktop/test-linux.sh` to verify the checksum and test the AppImage in throwaway Docker containers across Ubuntu, Debian, Fedora, and Arch Linux. The Linux app does not install updates itself yet; in-app updates install on macOS only.
+
+See [installer and in-app updates](docs/go-core-architecture.md#installer-and-in-app-updates) for packaging, signing, file locations, testing, and updater details.
 
 See the [engineering notes](docs/go-core-architecture.md) for package boundaries and request handling. When changing the console, rebuild it from `web/` with `npm ci --ignore-scripts` and `npm run build`. Commit the updated embedded files with the source change.
 
