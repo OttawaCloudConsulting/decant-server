@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Decant
+Comment=Pull packages and container images through a local security gateway
+Exec=decant
+Icon=decant
+Terminal=false
+Categories=Development;
+StartupWMClass=decant

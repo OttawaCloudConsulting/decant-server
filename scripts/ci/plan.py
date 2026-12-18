@@ -330,7 +330,7 @@ def check_pr_verified(
             if needs["need_go"]:
                 required.add("test")
             if needs["need_desktop"]:
-                required.add("desktop")
+                required.update({"desktop", "desktop-linux"})
             if needs["need_image_pr"]:
                 required.add("image")
             if not required.issubset(passed):
@@ -469,7 +469,7 @@ def write_summary(plan: dict[str, object], path: str) -> None:
         f"- **UI checks**: `{plan['run_ui']}`",
         f"- **Go checks**: `{plan['run_go']}` (full=`{plan['go_full']}`, uncached=`{plan['go_force_uncached']}`)",
         f"- **PR container image**: `{plan['run_image']}`",
-        f"- **macOS desktop**: `{plan['run_desktop']}`",
+        f"- **Desktop (macOS and Linux)**: `{plan['run_desktop']}`",
         "",
     ]
     with open(path, "a", encoding="utf-8") as fh:

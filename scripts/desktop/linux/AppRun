@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Starts Decant from the AppImage. Decant draws its window with the system's WebKitGTK 4.1
+# instead of bundling it, so check for the library first and say how to install it.
+here=$(dirname "$(readlink -f "$0")")
+
+webkit_missing() {
+    for ldconfig in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
+        if libs=$("$ldconfig" -p 2>/dev/null); then
+            case $libs in
+                *libwebkit2gtk-4.1.so.0*) return 1 ;;
+                *) return 0 ;;
+            esac
+        fi
+    done
+    return 1 # Without ldconfig, let the app start and report its own error.
+}
+
+if webkit_missing; then
+    id='' like=''
+    if [ -r /etc/os-release ]; then
+        # shellcheck disable=SC1091
+        id=$(. /etc/os-release && echo "${ID:-}")
+        # shellcheck disable=SC1091
+        like=$(. /etc/os-release && echo "${ID_LIKE:-}")
+    fi
+    case " $id $like " in
+        *" debian "* | *" ubuntu "*) install="sudo apt install libwebkit2gtk-4.1-0" ;;
+        *" fedora "* | *" rhel "*) install="sudo dnf install webkit2gtk4.1" ;;
+        *" arch "*) install="sudo pacman -S webkit2gtk-4.1" ;;
+        *" suse "* | *" opensuse "*) install="sudo zypper install libwebkit2gtk-4_1-0" ;;
+        *) install="" ;;
+    esac
+    message="Decant needs WebKitGTK 4.1, which is not installed."
+    if [ -n "$install" ]; then
+        message="$message Install it with:
+
+$install
+
+Then open Decant again."
+    else
+        message="$message Install WebKitGTK 4.1 (libwebkit2gtk-4.1) with your package manager, then open Decant again."
+    fi
+    echo "$message" >&2
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --error --no-markup --title="Decant Desktop" --text="$message" 2>/dev/null
+    elif command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "Decant Desktop" --error "$message" 2>/dev/null
+    fi
+    exit 1
+fi
+
+exec "$here/usr/bin/decant" "$@"
