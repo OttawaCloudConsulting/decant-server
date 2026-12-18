@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -100,17 +101,16 @@ func quitDesktop() {
 	}
 }
 
-// desktopUpdates returns the updater for the running app, or nil when this machine has no cache
-// directory to keep downloads in. DECANT_UPDATE_FEED points it at another GitHub API root, for tests.
-func desktopUpdates() *update.Manager {
-	cache, err := os.UserCacheDir()
-	if err != nil {
+// desktopUpdates returns the updater for the running app, or nil when it cannot start.
+// DECANT_UPDATE_FEED points it at another GitHub API root, for tests.
+func desktopUpdates(dir string) *update.Manager {
+	if dir == "" {
 		return nil
 	}
 	mgr, err := update.New(update.Config{
 		Version: version(),
 		Feed:    os.Getenv("DECANT_UPDATE_FEED"),
-		Dir:     filepath.Join(cache, "Decant", "update"),
+		Dir:     dir,
 		Quit:    quitDesktop,
 	})
 	if err != nil {
@@ -119,16 +119,57 @@ func desktopUpdates() *update.Manager {
 	return mgr
 }
 
+// desktopDirs are where Decant Desktop keeps its files. Data holds the database and the blobs it
+// lists, together, so that a cache cleaner cannot remove blobs the database still lists. Trivy and
+// Update hold files Decant can download again. Update is empty when there is no cache directory.
+type desktopDirs struct{ Data, Trivy, Update string }
+
+// userDesktopDirs follows each platform's conventions. macOS keeps everything but updates in
+// ~/Library/Application Support/Decant. Linux follows the XDG Base Directory specification:
+// $XDG_DATA_HOME/decant (~/.local/share/decant) and $XDG_CACHE_HOME/decant (~/.cache/decant).
+func userDesktopDirs(goos string) (desktopDirs, error) {
+	cache, cacheErr := os.UserCacheDir()
+	if goos != "linux" {
+		config, err := os.UserConfigDir()
+		if err != nil {
+			return desktopDirs{}, err
+		}
+		dirs := desktopDirs{Data: filepath.Join(config, "Decant")}
+		dirs.Trivy = filepath.Join(dirs.Data, "trivy")
+		if cacheErr == nil {
+			dirs.Update = filepath.Join(cache, "Decant", "update")
+		}
+		return dirs, nil
+	}
+	if cacheErr != nil {
+		return desktopDirs{}, cacheErr
+	}
+	data := os.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(data) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return desktopDirs{}, err
+		}
+		data = filepath.Join(home, ".local", "share")
+	}
+	return desktopDirs{
+		Data:   filepath.Join(data, "decant"),
+		Trivy:  filepath.Join(cache, "decant", "trivy"),
+		Update: filepath.Join(cache, "decant", "update"),
+	}, nil
+}
+
 func desktop(port int, window func(http.Handler) error) error {
-	dir, err := os.UserConfigDir()
+	dirs, err := userDesktopDirs(runtime.GOOS)
 	if err != nil {
 		return err
 	}
-	root := filepath.Join(dir, "Decant")
-	if err := os.MkdirAll(root, 0700); err != nil {
-		return err
+	for _, dir := range []string{dirs.Data, dirs.Trivy} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
 	}
-	root, err = filepath.EvalSymlinks(root)
+	root, err := filepath.EvalSymlinks(dirs.Data)
 	if err != nil {
 		return err
 	}
@@ -136,7 +177,8 @@ func desktop(port int, window func(http.Handler) error) error {
 	if err != nil {
 		return err
 	}
-	return runWithOptions(context.Background(), cfg, "", window, runOptions{updates: desktopUpdates()})
+	cfg.TrivyCacheDir = dirs.Trivy
+	return runWithOptions(context.Background(), cfg, "", window, runOptions{updates: desktopUpdates(dirs.Update)})
 }
 
 // Desktop has no pull credentials or trusted proxies. Never fall back to

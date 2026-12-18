@@ -13,6 +13,7 @@ import { homePage } from './home.ts'
 import { navigation, openDesktopSettings, requestPath } from './navigation.ts'
 import { render } from './render.ts'
 import { banner, shell, signedOut } from './shell.ts'
+import { setPlatform, shortcut } from './desktop.ts'
 import { h, type El } from './tree.ts'
 
 const app = document.getElementById('app')!
@@ -113,6 +114,7 @@ async function route() {
 async function boot() {
   try {
     account = await api<Account>('/me')
+    setPlatform(account.platform)
     if (account.desktop) window.runtime?.EventsOn('open-settings', openSettings)
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401)) throw error
@@ -193,14 +195,11 @@ function openSettings() {
 }
 
 window.addEventListener('keydown', event => {
-  if (!account?.desktop || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-  if (event.key === ',') {
-    event.preventDefault()
-    openSettings()
-  } else if (event.key === '[' || event.key === ']') {
-    event.preventDefault()
-    history.go(event.key === '[' ? -1 : 1)
-  }
+  const command = account?.desktop ? shortcut(event) : undefined
+  if (!command) return
+  event.preventDefault()
+  if (command === 'settings') openSettings()
+  else history.go(command === 'back' ? -1 : 1)
 })
 window.addEventListener('popstate', () => void route())
 theme()

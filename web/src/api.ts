@@ -2,6 +2,7 @@
 
 export interface Account {
   desktop?: boolean
+  platform?: string
   name: string
   roles: string[]
   groups: string[]

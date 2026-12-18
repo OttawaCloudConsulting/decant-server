@@ -61,7 +61,7 @@ export function refusalList(events: AuditEvent[], more: boolean): El {
 
 export function notFound(desktop = false): El {
   return h('section', { class: 'panel stack' }, h('h2', {}, 'Request not found'),
-    h('p', {}, desktop ? 'Check the request ID from the package client on this Mac.' : 'This request may not exist, or it may belong to another person, an anonymous client or a service account. A Security analyst can look up requests for other consumers.'))
+    h('p', {}, desktop ? 'Check the request ID from the package client on this computer.' : 'This request may not exist, or it may belong to another person, an anonymous client or a service account. A Security analyst can look up requests for other consumers.'))
 }
 
 export function recordedVersions(event: AuditEvent): { version: string; facts: Facts }[] {

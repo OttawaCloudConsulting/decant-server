@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -451,7 +452,7 @@ func routes(db *store.DB, ids *identity.Service, pol *policy.Service, cache Cach
 
 	handle("GET /api/v1/me", func(w http.ResponseWriter, r *http.Request, by identity.Actor) {
 		if desktop {
-			writeJSON(w, http.StatusOK, me{Desktop: true, Name: by.ID, Roles: by.Roles, Groups: []core.GroupID{},
+			writeJSON(w, http.StatusOK, me{Desktop: true, Platform: runtime.GOOS, Name: by.ID, Roles: by.Roles, Groups: []core.GroupID{},
 				Permissions: []identity.Permission{identity.PermReadDashboards, identity.PermExplainOwn, identity.PermExplainAny,
 					identity.PermReadPolicy, identity.PermWritePolicy, identity.PermAdminister}})
 			return
@@ -1598,6 +1599,7 @@ func (p *sharedRead[T]) serve(w http.ResponseWriter, r *http.Request, read func(
 // are the groups from a person's last provider sign-in.
 type me struct {
 	Desktop     bool                  `json:"desktop,omitempty"`
+	Platform    string                `json:"platform,omitempty"` // desktop only: runtime.GOOS, for shortcuts and wording
 	Permissions []identity.Permission `json:"permissions,omitzero"`
 	Name        core.ActorID          `json:"name"`
 	Roles       []identity.Role       `json:"roles"`

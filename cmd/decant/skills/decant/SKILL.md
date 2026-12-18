@@ -1,6 +1,6 @@
 ---
 name: decant
-description: Use Decant Desktop on this Mac for public npm, PyPI, Maven Central, NuGet and Docker Hub downloads when installing dependencies, pulling images or investigating blocked pulls.
+description: Use Decant Desktop on this computer for public npm, PyPI, Maven Central, NuGet and Docker Hub downloads when installing dependencies, pulling images or investigating blocked pulls.
 ---
 
 # Use Decant Desktop

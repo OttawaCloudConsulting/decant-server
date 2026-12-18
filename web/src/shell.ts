@@ -126,7 +126,7 @@ export function shell(account: Account, path: string, dark: boolean, page: El): 
       h('nav', { id: 'navigation', 'aria-label': 'Main' }, ...links),
       account.desktop ? h('div', { class: 'account' },
         h('span', { class: 'avatar' }, icon('shield')),
-        h('div', {}, h('strong', {}, 'This Mac'), h('small', {}, 'Local admin'))) :
+        h('div', {}, h('strong', {}, 'This computer'), h('small', {}, 'Local admin'))) :
       h('div', { class: 'account' },
         h('span', { class: 'avatar', 'aria-hidden': 'true' }, account.name.slice(0, 1).toUpperCase()),
         h('div', {}, h('strong', {}, account.name),

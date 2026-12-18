@@ -2,7 +2,7 @@
 
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { agentSkillPanel, loadAgentSkill } from './desktop.ts'
+import { agentSkillPanel, loadAgentSkill, setPlatform, shortcut } from './desktop.ts'
 import type { Child, El } from './tree.ts'
 
 function nodes(child: Child): El[] {
@@ -137,4 +137,29 @@ test('a skill that does not load replaces the panel with one error', async t => 
   for (const answer of [skillText, failures[0]!]) {
     assert.deepEqual((await open(t, answer, true, left.signal)).panel.kids, [])
   }
+})
+
+test('Linux names Ctrl in copy hints', async t => {
+  setPlatform('linux')
+  t.after(() => setPlatform())
+  const { panel } = await open(t, skillText, true)
+  await panel.querySelectorAll('[data-skill]')[0]!.querySelector('button')!.onclick!()
+  assert.equal(panel.querySelector('[role=status]')!.textContent, `Copied the ${labels[0]}. Paste it into your coding agent with Ctrl+V.`)
+  const failed = await open(t, skillText, false)
+  await failed.panel.querySelectorAll('[data-skill]')[0]!.querySelector('button')!.onclick!()
+  assert.equal(failed.panel.querySelector('[role=status]')!.textContent, `Selected the ${labels[0]}. Press Ctrl+C to copy.`)
+})
+
+test('desktop shortcuts follow the platform', t => {
+  t.after(() => setPlatform())
+  const press = (key: string, mods: Partial<KeyboardEvent> = {}) =>
+    shortcut({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods } as KeyboardEvent)
+  for (const platform of [undefined, 'darwin']) {
+    setPlatform(platform)
+    assert.deepEqual([press(',', { metaKey: true }), press('[', { metaKey: true }), press(']', { metaKey: true })], ['settings', 'back', 'forward'])
+    assert.deepEqual([press(',', { ctrlKey: true }), press('ArrowLeft', { altKey: true }), press(',', { metaKey: true, shiftKey: true }), press(',')], [undefined, undefined, undefined, undefined])
+  }
+  setPlatform('linux')
+  assert.deepEqual([press(',', { ctrlKey: true }), press('ArrowLeft', { altKey: true }), press('ArrowRight', { altKey: true })], ['settings', 'back', 'forward'])
+  assert.deepEqual([press(',', { metaKey: true }), press('[', { metaKey: true }), press(',', { ctrlKey: true, altKey: true }), press('ArrowLeft', { altKey: true, shiftKey: true }), press('ArrowLeft')], [undefined, undefined, undefined, undefined, undefined])
 })

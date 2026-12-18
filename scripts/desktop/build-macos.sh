@@ -91,8 +91,8 @@ lipo -create "$tmp/arm64" "$tmp/amd64" -output "$app/Contents/MacOS/Decant"
 
 for size in 16 32 128 256 512; do
     name="$icons/icon_${size}x${size}"
-    sips -z "$size" "$size" scripts/desktop/Decant.png --out "$name.png" >/dev/null
-    sips -z "$((size*2))" "$((size*2))" scripts/desktop/Decant.png --out "$name@2x.png" >/dev/null
+    sips -z "$size" "$size" cmd/decant/Decant.png --out "$name.png" >/dev/null
+    sips -z "$((size*2))" "$((size*2))" cmd/decant/Decant.png --out "$name@2x.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$resources/Decant.icns"
 cp -R LICENSE LICENSES NOTICE THIRD_PARTY_NOTICES.md "$resources/"
