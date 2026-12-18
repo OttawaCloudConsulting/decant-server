@@ -7,5 +7,5 @@ package update
 import "errors"
 
 func startDetached(string, []string) error {
-	return errors.New("updates install on macOS only")
+	return errors.New("Decant cannot update itself on this system")
 }

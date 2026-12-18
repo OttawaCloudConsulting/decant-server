@@ -25,13 +25,18 @@ func updateFeed(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/releases/latest", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"tag_name":"v0.14.2","html_url":"https://example.test/r","assets":[
-			{"name":"Decant-macOS.zip","size":%d,"browser_download_url":"%s/zip","state":"uploaded"},
-			{"name":"Decant-macOS.zip.sha256","size":83,"browser_download_url":"%s/sum","state":"uploaded"}]}`, len(zip), srv.URL, srv.URL)
+			{"name":"Decant-macOS.zip","size":%d,"browser_download_url":"%s/Decant-macOS.zip","state":"uploaded"},
+			{"name":"Decant-macOS.zip.sha256","size":83,"browser_download_url":"%s/Decant-macOS.zip.sha256","state":"uploaded"},
+			{"name":"Decant-Linux-x86_64.AppImage","size":%d,"browser_download_url":"%s/Decant-Linux-x86_64.AppImage","state":"uploaded"},
+			{"name":"Decant-Linux-x86_64.AppImage.sha256","size":95,"browser_download_url":"%s/Decant-Linux-x86_64.AppImage.sha256","state":"uploaded"}]}`,
+			len(zip), srv.URL, srv.URL, len(zip), srv.URL, srv.URL)
 	})
-	mux.HandleFunc("/zip", func(w http.ResponseWriter, r *http.Request) { w.Write(zip) })
-	mux.HandleFunc("/sum", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "%s  Decant-macOS.zip\n", hex.EncodeToString(sum[:]))
-	})
+	for _, name := range []string{"Decant-macOS.zip", "Decant-Linux-x86_64.AppImage"} {
+		mux.HandleFunc("/"+name, func(w http.ResponseWriter, r *http.Request) { w.Write(zip) })
+		mux.HandleFunc("/"+name+".sha256", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, "%s  %s\n", hex.EncodeToString(sum[:]), name)
+		})
+	}
 	srv = httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv

@@ -7,7 +7,7 @@
 # Give a tag to stamp that version into the app. Without one it is a development build.
 #
 # Writes dist/Decant-Linux-x86_64.AppImage and dist/Decant-Linux-x86_64.AppImage.sha256. Attach
-# both to the same GitHub release as the macOS files. The Linux app does not install updates yet.
+# both to the same GitHub release as the macOS files. The Linux app's updater needs both.
 #
 # The app uses the system's WebKitGTK 4.1 (libwebkit2gtk-4.1-0). When it is missing, the AppImage
 # says how to install it.

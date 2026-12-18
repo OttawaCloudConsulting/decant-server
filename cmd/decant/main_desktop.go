@@ -31,7 +31,11 @@ var icon []byte
 func main() {
 	port, err := parseDesktopArgs(os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
-		fmt.Println("Usage: Decant [-port number]")
+		fmt.Println("Usage: Decant [-port number] [-version]")
+		return
+	}
+	if errors.Is(err, errShowVersion) {
+		fmt.Println(version())
 		return
 	}
 	if err == nil {

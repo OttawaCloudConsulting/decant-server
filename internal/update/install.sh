@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Replaces the installed Decant.app once Decant has quit, reopens it, and removes the
-# downloaded and staged update. Decant starts it detached, so it outlives the app.
+# Replaces the installed Decant.app or AppImage once Decant has quit, reopens it, and removes
+# the downloaded and staged update. Decant starts it detached, so it outlives the app.
 # Usage: install.sh PID TARGET STAGED WORKDIR OPENER
 pid=$1 target=$2 staged=$3 work=$4 opener=$5
 log="$(dirname "$work")/update.log"
@@ -36,4 +36,5 @@ else
     rm -rf "$next"
     say "Could not copy the new app. Left $target unchanged."
 fi
-"$opener" "$target"
+# The helper has nothing left to do, so it becomes the reopened app.
+exec "$opener" "$target"

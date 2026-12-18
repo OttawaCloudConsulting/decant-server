@@ -50,10 +50,15 @@ func (s *AgentSkill) Text(name string) (string, error) {
 	return strings.ReplaceAll(skill, "127.0.0.1:4874", fmt.Sprintf("127.0.0.1:%d", s.port)), nil
 }
 
+// errShowVersion asks Decant Desktop to print its version and exit. The updater runs a downloaded
+// AppImage with -version to check what it holds.
+var errShowVersion = errors.New("print the version")
+
 func parseDesktopArgs(args []string) (int, error) {
 	flags := flag.NewFlagSet("Decant", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	port := flags.Int("port", desktopPort, "local package gateway port")
+	showVersion := flags.Bool("version", false, "print the version and exit")
 	var filtered []string
 	for _, arg := range args {
 		if !strings.HasPrefix(arg, "-psn_") {
@@ -65,6 +70,9 @@ func parseDesktopArgs(args []string) (int, error) {
 	}
 	if flags.NArg() != 0 {
 		return 0, fmt.Errorf("unexpected argument %q. Use -port followed by a port number", flags.Arg(0))
+	}
+	if *showVersion {
+		return 0, errShowVersion
 	}
 	return *port, nil
 }

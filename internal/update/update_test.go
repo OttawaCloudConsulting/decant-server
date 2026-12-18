@@ -50,23 +50,28 @@ func TestVersions(t *testing.T) {
 
 func TestParseSum(t *testing.T) {
 	sum := strings.Repeat("ab", 32)
-	if got, err := parseSum(sum + "  Decant-macOS.zip\n"); err != nil || got != sum {
+	if got, err := parseSum(sum+"  Decant-macOS.zip\n", zipName); err != nil || got != sum {
 		t.Errorf("shasum output: %q, %v", got, err)
 	}
-	if _, err := parseSum(sum + "\n"); err != nil {
+	if got, err := parseSum(sum+"  Decant-Linux-x86_64.AppImage\n", appImageName); err != nil || got != sum {
+		t.Errorf("sha256sum output: %q, %v", got, err)
+	}
+	if _, err := parseSum(sum+"\n", zipName); err != nil {
 		t.Error(err)
 	}
-	for _, bad := range []string{"", "abc", sum + "  other.zip", strings.Repeat("zz", 32), sum + " a b"} {
-		if _, err := parseSum(bad); err == nil {
+	for _, bad := range []string{"", "abc", sum + "  other.zip", sum + "  Decant-Linux-x86_64.AppImage", strings.Repeat("zz", 32), sum + " a b"} {
+		if _, err := parseSum(bad, zipName); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
 }
 
-// feed serves one GitHub release whose macOS zip holds a fake Decant.app.
+// feed serves one GitHub release whose macOS zip holds a fake Decant.app. Set name to serve
+// zip as another release file instead.
 type feed struct {
 	*httptest.Server
 	tag      string
+	name     string
 	zip      []byte
 	sum      string // overrides the checksum file
 	digest   string // overrides the API digest
@@ -100,8 +105,8 @@ func newFeed(t *testing.T, tag string) *feed {
 			digest = "sha256:" + f.hash()
 		}
 		json.NewEncoder(w).Encode(release{Tag: f.tag, URL: "https://example.test/release", Assets: []asset{
-			{Name: zipName, Size: int64(len(f.zip)), URL: f.URL + "/download/zip", State: "uploaded", Digest: digest},
-			{Name: zipName + ".sha256", Size: 83, URL: f.URL + "/download/sum", State: "uploaded"},
+			{Name: f.asset(), Size: int64(len(f.zip)), URL: f.URL + "/download/zip", State: "uploaded", Digest: digest},
+			{Name: f.asset() + ".sha256", Size: 83, URL: f.URL + "/download/sum", State: "uploaded"},
 		}})
 	})
 	mux.HandleFunc("/download/zip", func(w http.ResponseWriter, r *http.Request) { w.Write(f.zip) })
@@ -110,11 +115,18 @@ func newFeed(t *testing.T, tag string) *feed {
 			io.WriteString(w, f.sum)
 			return
 		}
-		fmt.Fprintf(w, "%s  %s\n", f.hash(), zipName)
+		fmt.Fprintf(w, "%s  %s\n", f.hash(), f.asset())
 	})
 	f.Server = httptest.NewServer(mux)
 	t.Cleanup(f.Close)
 	return f
+}
+
+func (f *feed) asset() string {
+	if f.name != "" {
+		return f.name
+	}
+	return zipName
 }
 
 func (f *feed) hash() string {
@@ -128,14 +140,13 @@ func newManager(t *testing.T, f *feed, current string) *Manager {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := New(Config{Version: current, Feed: f.URL, Dir: filepath.Join(root, "Decant", "update"), Quit: func() {}})
+	m, err := newOn(Config{Version: current, Feed: f.URL, Dir: filepath.Join(root, "Decant", "update"), Quit: func() {}}, "darwin", "arm64")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
 	// Run as an installed app that may be replaced.
 	app := fakeApp(t, root)
-	m.goos = "darwin"
 	m.executable = func() (string, error) { return filepath.Join(app, "Contents", "MacOS", "Decant"), nil }
 	return m
 }
@@ -229,7 +240,7 @@ func TestDownloadVerifiesTheChecksum(t *testing.T) {
 	}
 
 	// A restart finds the finished download, and a later check keeps it.
-	again, err := New(Config{Version: "0.14.1", Feed: f.URL, Dir: m.cfg.Dir})
+	again, err := newOn(Config{Version: "0.14.1", Feed: f.URL, Dir: m.cfg.Dir}, "darwin", "arm64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +508,6 @@ func TestInstallFailuresLeaveTheDownloadForARetry(t *testing.T) {
 		"not an app": func(m *Manager) {
 			m.executable = func() (string, error) { return "/tmp/decant", nil }
 		},
-		"not macOS": func(m *Manager) { m.goos = "linux" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, _, quit, _ := installable(t, f)
@@ -551,7 +561,6 @@ func TestInstallNeedsAReadyDownload(t *testing.T) {
 func TestBlockers(t *testing.T) {
 	f := newFeed(t, "v0.14.2")
 	m := newManager(t, f, "0.14.1")
-	m.goos = "darwin"
 	root := t.TempDir()
 	for name, c := range map[string]struct{ exe, want string }{
 		"dist build":   {filepath.Join(root, "decant"), "not an installed app"},
@@ -609,7 +618,7 @@ func TestSweep(t *testing.T) {
 	write("0.14.2/" + zipName + ".part")   // unfinished
 	write("0.14.2/staged/Decant.app/x")    // staged copy
 	write("notes.txt")
-	if _, err := New(Config{Version: "0.14.1", Dir: dir}); err != nil {
+	if _, err := newOn(Config{Version: "0.14.1", Dir: dir}, "darwin", "arm64"); err != nil {
 		t.Fatal(err)
 	}
 	var left []string
@@ -631,7 +640,7 @@ func TestCheckRemovesDownloadsOnceCurrent(t *testing.T) {
 	m.Check(t.Context(), false)
 	download(t, m)
 	// The app was updated by other means, and then restarted.
-	again, err := New(Config{Version: "0.14.2", Feed: f.URL, Dir: m.cfg.Dir})
+	again, err := newOn(Config{Version: "0.14.2", Feed: f.URL, Dir: m.cfg.Dir}, "darwin", "arm64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,5 +767,152 @@ func TestSwapIgnoresLeftoversFromAnEarlierTry(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(app, "Decant.app")); !os.IsNotExist(err) {
 		t.Errorf("the new app was nested inside the old one: %v", err)
+	}
+}
+
+func TestAssetName(t *testing.T) {
+	for _, c := range []struct{ goos, goarch, want string }{
+		{"darwin", "arm64", zipName},
+		{"darwin", "amd64", zipName},
+		{"linux", "amd64", appImageName},
+		{"linux", "arm64", ""},
+		{"windows", "amd64", ""},
+	} {
+		if got := (&Manager{goos: c.goos, goarch: c.goarch}).assetName(); got != c.want {
+			t.Errorf("%s/%s: %q, want %q", c.goos, c.goarch, got, c.want)
+		}
+	}
+}
+
+func TestAnUnsupportedSystemSeesTheReleaseButCannotDownload(t *testing.T) {
+	f := newFeed(t, "v0.14.2")
+	m, err := newOn(Config{Version: "0.14.1", Feed: f.URL, Dir: filepath.Join(t.TempDir(), "update")}, "linux", "arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	st := m.Check(t.Context(), false)
+	if st.State != StateAvailable || st.Latest != "0.14.2" || !strings.Contains(st.Blocker, "cannot update itself on this system") {
+		t.Fatalf("%+v", st)
+	}
+	if err := m.Download(); err == nil || !strings.Contains(err.Error(), "cannot update itself") {
+		t.Errorf("Download: %v", err)
+	}
+}
+
+// appImageManager runs as Decant started from root/Apps/Decant.AppImage, mounted at root/mount.
+func appImageManager(t *testing.T, f *feed, current string) (*Manager, string, map[string]string) {
+	t.Helper()
+	f.name = appImageName
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := newOn(Config{Version: current, Feed: f.URL, Dir: filepath.Join(root, "cache", "update"), Quit: func() {}}, "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	image := filepath.Join(root, "Apps", "Decant.AppImage")
+	exe := filepath.Join(root, "mount", "usr", "bin", "decant")
+	for _, file := range []string{image, exe} {
+		os.MkdirAll(filepath.Dir(file), 0o755)
+		if err := os.WriteFile(file, []byte("old AppImage"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := map[string]string{"APPIMAGE": image, "APPDIR": filepath.Join(root, "mount")}
+	m.getenv = func(k string) string { return env[k] }
+	m.executable = func() (string, error) { return exe, nil }
+	return m, image, env
+}
+
+func TestAppImageBlockers(t *testing.T) {
+	f := newFeed(t, "v0.14.2")
+	for name, c := range map[string]struct {
+		change func(t *testing.T, m *Manager, image string, env map[string]string)
+		want   string
+	}{
+		"no AppImage": {func(_ *testing.T, _ *Manager, _ string, env map[string]string) { delete(env, "APPIMAGE") }, "not running from its AppImage"},
+		"no APPDIR":   {func(_ *testing.T, _ *Manager, _ string, env map[string]string) { delete(env, "APPDIR") }, "not running from its AppImage"},
+		"inherited": {func(_ *testing.T, m *Manager, image string, _ map[string]string) {
+			m.executable = func() (string, error) { return filepath.Join(filepath.Dir(filepath.Dir(image)), "decant"), nil }
+		}, "not running from its AppImage"},
+		"sibling of APPDIR": {func(_ *testing.T, m *Manager, image string, env map[string]string) {
+			env["APPDIR"] = filepath.Join(filepath.Dir(filepath.Dir(image)), "mount", "usr", "bin", "dec")
+		}, "not running from its AppImage"},
+		"not a file": {func(_ *testing.T, _ *Manager, image string, env map[string]string) {
+			env["APPIMAGE"] = filepath.Dir(image)
+		}, "not running from its AppImage"},
+		"another user's": {func(_ *testing.T, m *Manager, _ string, _ map[string]string) {
+			m.owned = func(string) bool { return false }
+		}, "belongs to another user"},
+		"read-only folder": {func(t *testing.T, _ *Manager, image string, _ map[string]string) {
+			if os.Geteuid() == 0 {
+				t.Skip("root can write anywhere")
+			}
+			os.Chmod(filepath.Dir(image), 0o555)
+			t.Cleanup(func() { os.Chmod(filepath.Dir(image), 0o755) })
+		}, "cannot write to"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, image, env := appImageManager(t, f, "0.14.1")
+			c.change(t, m, image, env)
+			if got := m.Check(t.Context(), true).Blocker; !strings.Contains(got, c.want) {
+				t.Errorf("blocker %q, want %q", got, c.want)
+			}
+		})
+	}
+	m, _, _ := appImageManager(t, f, "0.14.1")
+	if st := m.Check(t.Context(), true); st.Blocker != "" || st.State != StateAvailable {
+		t.Errorf("a writable AppImage: %+v", st)
+	}
+}
+
+// Everything is real but the feed and the version check, which needs a real AppImage.
+func TestInstallReplacesTheAppImage(t *testing.T) {
+	f := newFeed(t, "v0.14.2")
+	f.zip = []byte("new AppImage")
+	m, image, _ := appImageManager(t, f, "0.14.1")
+	root := filepath.Dir(filepath.Dir(image))
+	// The helper must not hand the new AppImage the old one's runtime variables.
+	t.Setenv("APPIMAGE", image)
+	t.Setenv("APPDIR", filepath.Join(root, "mount"))
+	opened := filepath.Join(root, "opened")
+	opener := filepath.Join(root, "open.sh")
+	if err := os.WriteFile(opener, []byte("#!/bin/sh\necho \"$1 ${APPIMAGE:-unset} ${APPDIR:-unset}\" >"+opened+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.opener, m.pid, m.quitDelay = opener, func() int { return deadPID(t) }, time.Millisecond
+	var checked string
+	m.verify = func(_ context.Context, next, version string) error {
+		checked = next + " " + version
+		return nil
+	}
+	m.Check(t.Context(), false)
+	if st := download(t, m); st.State != StateReady {
+		t.Fatalf("%+v", st)
+	}
+	if err := m.Install(); err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(m.cfg.Dir, "0.14.2", "staged", appImageName) + " 0.14.2"; checked != want {
+		t.Errorf("checked %q, want %q", checked, want)
+	}
+	waitFor(t, "the helper to reopen the AppImage", func() bool {
+		_, err := os.Stat(opened)
+		return err == nil
+	})
+	if got, _ := os.ReadFile(opened); strings.TrimSpace(string(got)) != image+" unset unset" {
+		t.Errorf("reopened with %q", got)
+	}
+	info, err := os.Stat(image)
+	if body, _ := os.ReadFile(image); err != nil || string(body) != "new AppImage" || info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("installed AppImage: %q, %v, %v", body, info, err)
+	}
+	for _, left := range []string{m.cfg.Dir, image + ".update", image + ".previous"} {
+		if _, err := os.Stat(left); !os.IsNotExist(err) {
+			t.Errorf("%s was left behind: %v", left, err)
+		}
 	}
 }
