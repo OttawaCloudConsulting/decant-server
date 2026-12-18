@@ -179,7 +179,7 @@ test('desktop shell gives local administration without account controls', () => 
     permissions: ['explain_own', 'explain_any', 'read_policy', 'write_policy', 'read_dashboards', 'administer'] }
   const tree = shell(me, '/', true, h('p'))
   assert.deepEqual(navigation(me).map(r => r[0]), ['/', '/requests', '/pulled', '/check', '/audit', '/dashboards', '/rules', '/settings'])
-  assert.match(text(tree), /This Mac Local admin/)
+  assert.match(text(tree), /This computer Local admin/)
   assert.ok(!elements(tree).some(e => e.attrs.id === 'sign-out'))
   assert.ok(elements(tree).some(e => 'data-theme-toggle' in e.attrs && e.attrs['aria-pressed'] === 'true'))
 })

@@ -18,6 +18,33 @@ declare global {
   }
 }
 
+// The desktop account names the operating system, because Linux has no Command key.
+let platform = 'darwin'
+
+export function setPlatform(value = 'darwin') {
+  platform = value
+}
+
+function keys(letter: string) {
+  return (platform === 'linux' ? 'Ctrl+' : 'Command-') + letter
+}
+
+// shortcut maps a key press to a desktop command. macOS uses Command-, for Settings and Command-[
+// and Command-] for Back and Forward. Linux uses Ctrl+, and Alt+Left and Alt+Right.
+export function shortcut(event: KeyboardEvent): 'settings' | 'back' | 'forward' | undefined {
+  if (event.shiftKey) return undefined
+  if (platform === 'linux') {
+    if (event.key === ',' && event.ctrlKey && !event.metaKey && !event.altKey) return 'settings'
+    if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && event.altKey && !event.ctrlKey && !event.metaKey)
+      return event.key === 'ArrowLeft' ? 'back' : 'forward'
+    return undefined
+  }
+  if (!event.metaKey || event.ctrlKey || event.altKey) return undefined
+  if (event.key === ',') return 'settings'
+  if (event.key === '[' || event.key === ']') return event.key === '[' ? 'back' : 'forward'
+  return undefined
+}
+
 async function copyText(value: string) {
   if (window.runtime) {
     if (!await window.runtime.ClipboardSetText(value)) throw new Error()
@@ -61,11 +88,11 @@ export async function loadAgentSkill(panel: HTMLElement, signal: AbortSignal) {
     skill.querySelector('button')!.onclick = async () => {
       try {
         await copyText(texts[i]!)
-        status.textContent = 'Copied the ' + label + '. Paste it into your coding agent with Command-V.'
+        status.textContent = 'Copied the ' + label + '. Paste it into your coding agent with ' + keys('V') + '.'
       } catch {
         skill.querySelector('details')!.open = true
         window.getSelection()?.selectAllChildren(skill.querySelector('pre')!)
-        status.textContent = 'Selected the ' + label + '. Press Command-C to copy.'
+        status.textContent = 'Selected the ' + label + '. Press ' + keys('C') + ' to copy.'
       }
     }
   })
@@ -92,7 +119,7 @@ export function gatewayPanel(config: Repositories, health: Health) {
   return h('section', { class: 'panel stack gateway' },
     h('div', { class: 'dash-head' }, h('h2', {}, icon('pulse'), 'Local gateway'),
       h('strong', { class: 'listening' }, 'Listening')),
-    h('p', {}, 'While Decant is open, any app on this Mac can pull packages and images without signing in.'),
+    h('p', {}, 'While Decant is open, any app on this computer can pull packages and images without signing in.'),
     ...config.repositories.map(({ id, ecosystem }) => {
       const [label, suffix] = clients[ecosystem] ?? [ecosystemNames[ecosystem] ?? ecosystem, '']
       const image = ecosystem === 'oci'
@@ -132,7 +159,7 @@ export async function loadGateway(panel: HTMLElement, { signal }: Page) {
       status.textContent = field.parentElement?.querySelector('strong')?.textContent + ' copied.'
     } catch {
       window.getSelection()?.selectAllChildren(field)
-      status.textContent = 'Text selected. Press Command-C to copy.'
+      status.textContent = 'Text selected. Press ' + keys('C') + ' to copy.'
     }
   }
 }

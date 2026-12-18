@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -180,7 +181,8 @@ func TestDesktopWindow(t *testing.T) {
 		}
 		api(site, "GET", "dashboards/osv", "", 200)
 		me := api(site, "GET", "me", "", 200)
-		if !strings.Contains(me, `"desktop":true`) || !strings.Contains(me, `"administer"`) || strings.Contains(me, "own_tokens") {
+		if !strings.Contains(me, `"desktop":true`) || !strings.Contains(me, `"platform":"`+runtime.GOOS+`"`) ||
+			!strings.Contains(me, `"administer"`) || strings.Contains(me, "own_tokens") {
 			t.Errorf("unexpected desktop capabilities: %s", me)
 		}
 		for _, route := range []string{"users", "providers", "me/tokens", "sign-in-options", "exceptions"} {
@@ -483,5 +485,34 @@ func TestAgentCheckRejectsRemotePeer(t *testing.T) {
 	api.NewAgentCheck(nil, nil, localPulls{}, api.DesktopOptions{}).ServeHTTP(rec, req)
 	if rec.Code != 401 {
 		t.Errorf("remote check: %d", rec.Code)
+	}
+}
+
+func TestUserDesktopDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, c := range []struct{ dataHome, cacheHome, data, cache string }{
+		{"", "", filepath.Join(home, ".local", "share", "decant"), filepath.Join(home, ".cache", "decant")},
+		{"/xdg/data", "/xdg/cache", "/xdg/data/decant", "/xdg/cache/decant"},
+		{"relative/data", "", filepath.Join(home, ".local", "share", "decant"), filepath.Join(home, ".cache", "decant")},
+	} {
+		t.Setenv("XDG_DATA_HOME", c.dataHome)
+		t.Setenv("XDG_CACHE_HOME", c.cacheHome)
+		if runtime.GOOS != "linux" {
+			continue // os.UserCacheDir reads XDG_CACHE_HOME only on Linux and other Unix systems.
+		}
+		got, err := userDesktopDirs("linux")
+		want := desktopDirs{Data: c.data, Trivy: filepath.Join(c.cache, "trivy"), Update: filepath.Join(c.cache, "update")}
+		if err != nil || got != want {
+			t.Errorf("XDG_DATA_HOME=%q XDG_CACHE_HOME=%q: got %+v, %v; want %+v", c.dataHome, c.cacheHome, got, err, want)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		got, err := userDesktopDirs("darwin")
+		support := filepath.Join(home, "Library", "Application Support", "Decant")
+		want := desktopDirs{Data: support, Trivy: filepath.Join(support, "trivy"), Update: filepath.Join(home, "Library", "Caches", "Decant", "update")}
+		if err != nil || got != want {
+			t.Errorf("darwin: got %+v, %v; want %+v", got, err, want)
+		}
 	}
 }
