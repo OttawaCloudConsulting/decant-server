@@ -92,7 +92,7 @@ Automated tests for this route in RM-28.2 (#149) must enforce every server invar
 
 ### Installer and in-app updates
 
-[build-macos.sh](../scripts/desktop/build-macos.sh) builds the universal app, signs it ad hoc and writes `Decant-macOS.dmg` (the installer: the app beside an Applications shortcut) and `Decant-macOS.zip` (what the updater downloads) to `dist/`, each with a `.sha256` file in `shasum` format. Give it a tag, such as `scripts/desktop/build-macos.sh v0.15.0`, to stamp the version into the binary and `Info.plist`. Without a tag the app is a development build that offers every release as an update. Attach the dmg, the zip and both checksum files to the GitHub release. The updater needs the zip and its checksum file.
+[build-macos.sh](../scripts/desktop/build-macos.sh) builds the universal app, signs it ad hoc and writes `Decant-macOS.dmg` (the installer: a window that shows the app, an arrow and an Applications shortcut to drag it onto, laid out by [dmgbuild](../scripts/desktop/dmg/settings.py) with Python 3.11 or later) and `Decant-macOS.zip` (what the updater downloads) to `dist/`, each with a `.sha256` file in `shasum` format. Give it a tag, such as `scripts/desktop/build-macos.sh v0.15.0`, to stamp the version into the binary and `Info.plist`. Without a tag the app is a development build that offers every release as an update. Attach the dmg, the zip and both checksum files to the GitHub release. The updater needs the zip and its checksum file.
 
 [internal/update](../internal/update) serves the update section of Settings. It uses only the standard library, and only Decant Desktop mounts its routes, in `api.NewDesktop` on the window handler. The loopback gateway never serves them, because they can replace the app.
 

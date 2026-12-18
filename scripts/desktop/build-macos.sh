@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Build locally with Go and Xcode Command Line Tools. The console is checked in.
+# Build locally with Go, Xcode Command Line Tools and Python 3.11 or later (for the installer).
+# The console is checked in.
 #
 # Usage: scripts/desktop/build-macos.sh [vMAJOR.MINOR.PATCH]
 #
@@ -79,16 +80,25 @@ if [[ $(plutil -extract LSRequiresNativeExecution raw -expect bool -o - "$app/Co
 fi
 ditto -c -k --keepParent "$app" "$tmp/Decant-macOS.zip"
 
-# The installer is a disk image holding the app and an Applications shortcut to drag it onto.
-disk="$tmp/disk"
-mkdir "$disk" "$mount"
-ditto "$app" "$disk/Decant.app"
-ln -s /Applications "$disk/Applications"
-hdiutil create -quiet -volname Decant -srcfolder "$disk" -fs HFS+ -format UDZO -ov "$tmp/Decant-macOS.dmg"
-# Open the image as a user would, and check the app on it.
+# The installer is a disk image whose window shows the app, an Applications shortcut and an
+# arrow from one to the other. dmgbuild writes the window layout without Finder, so CI can build it.
+python=${PYTHON:-python3}
+if ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    echo "Building the installer needs Python 3.11 or later. Set PYTHON to its path." >&2
+    exit 1
+fi
+"$python" -m venv "$tmp/dmgbuild"
+"$tmp/dmgbuild/bin/pip" install --quiet --disable-pip-version-check --require-hashes --only-binary :all: \
+    -r scripts/desktop/dmg/requirements.txt
+mkdir "$mount"
+"$tmp/dmgbuild/bin/dmgbuild" -s scripts/desktop/dmg/settings.py -D "app=$app" \
+    -D "background=$PWD/scripts/desktop/dmg/background.png" Decant "$tmp/Decant-macOS.dmg"
+# Open the image as a user would, and check the app and the window layout on it.
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount" "$tmp/Decant-macOS.dmg"
 codesign --verify --strict "$mount/Decant.app"
-[[ -L $mount/Applications ]]
+[[ -L $mount/Applications && $(readlink "$mount/Applications") == /Applications ]]
+[[ -f $mount/.DS_Store && -f $mount/.VolumeIcon.icns ]]
+[[ -f $mount/.background.tiff ]]
 hdiutil detach -quiet "$mount"
 
 rm -rf dist/Decant.app dist/Decant-macOS.*
