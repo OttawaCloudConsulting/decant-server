@@ -1,6 +1,6 @@
 # Change and scope
 
-Link the issue and explain the user-visible outcome. Keep confidential context in the private tracker.
+Link the issue and explain the user-visible outcome.
 
 ## Verification
 
