@@ -68,9 +68,11 @@ func (s *Source) scan(ctx context.Context, img Image) ([]core.Finding, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Trivy reads --input as path:tag and cuts a Windows path at its drive letter, so name the
+	// layout relative to cmd.Dir.
 	cmd := exec.CommandContext(ctx, "trivy", "image", "--cache-dir", cache, "--cache-backend", "memory",
 		"--offline-scan", "--skip-db-update", "--skip-java-db-update", "--skip-version-check", "--disable-telemetry",
-		"--scanners", "vuln", "--ignorefile=", "--list-all-pkgs=false", "--format", "json", "--input", dir)
+		"--scanners", "vuln", "--ignorefile=", "--list-all-pkgs=false", "--format", "json", "--input", ".")
 	// Keep ambient Trivy filters, server settings and service credentials out
 	// of the subprocess. The layout and the DB are its only inputs.
 	cmd.Dir = dir

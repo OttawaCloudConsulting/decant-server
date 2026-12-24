@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -293,12 +294,13 @@ func TestReport(t *testing.T) {
 	}
 }
 
-// fakeTrivy puts a trivy that prints report in dir, and returns the program's path.
+// fakeTrivy puts a trivy in dir that records its arguments in a file named args and prints report.
+// It returns the program's path.
 func fakeTrivy(t *testing.T, dir, report string) string {
 	t.Helper()
-	path, script := filepath.Join(dir, "trivy"), "#!/bin/sh\necho '"+report+"'\n"
+	path, script := filepath.Join(dir, "trivy"), "#!/bin/sh\necho \"$@\" >\"${0%/*}/args\"\necho '"+report+"'\n"
 	if runtime.GOOS == "windows" {
-		path, script = path+".cmd", "@type \"%~dp0report.json\"\r\n"
+		path, script = path+".cmd", "@echo %* >\"%~dp0args\"\r\n@type \"%~dp0report.json\"\r\n"
 		check(t, os.WriteFile(filepath.Join(dir, "report.json"), []byte(report), 0600))
 	}
 	check(t, os.WriteFile(path, []byte(script), 0700))
@@ -330,6 +332,11 @@ func TestRevisionChangesDuringScan(t *testing.T) {
 	}
 	if fs := lookup(t, s, img.Digest); fs.Gen != 1 || fs.ByVersion[0].State != core.Complete || !fs.AsOf.Equal(m.UpdatedAt) {
 		t.Fatalf("new revision not published: %+v", fs)
+	}
+	args, err := os.ReadFile(filepath.Join(dir, "args"))
+	check(t, err)
+	if !strings.HasSuffix(strings.TrimSpace(string(args)), "--input .") {
+		t.Errorf("Trivy cannot open an absolute Windows path as its input: %s", args)
 	}
 }
 
