@@ -134,7 +134,8 @@ func (f *fixture) blobFiles(t testing.TB) []string {
 	t.Helper()
 	var files []string
 	err := filepath.WalkDir(f.blobs, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() {
+		// The store's own .decant- files are not blobs.
+		if err == nil && d.Type().IsRegular() && !strings.HasPrefix(d.Name(), ".decant-") {
 			files = append(files, p)
 		}
 		return err

@@ -12,18 +12,19 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
-	"runtime"
+	"path/filepath"
 
 	"github.com/OttawaCloudConsulting/decant-server/cmd/decant/internal/desktopmenu"
+	_ "github.com/OttawaCloudConsulting/decant-server/cmd/decant/internal/dllsearch"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-// icon is the window icon on Linux. The macOS build makes Decant.icns from the same image.
+// icon is the window icon on Linux. The macOS and Windows builds make their icons from the same image.
 //
 //go:embed Decant.png
 var icon []byte
@@ -39,7 +40,7 @@ func main() {
 		return
 	}
 	if err == nil {
-		err = desktop(port, func(site http.Handler) error {
+		err = desktop(port, func(site http.Handler, dirs desktopDirs) error {
 			app := &options.App{
 				Title: "Decant Desktop",
 				Width: 1280, Height: 860,
@@ -49,6 +50,8 @@ func main() {
 				// Wails disables GPU acceleration when Linux options are nil, because some drivers
 				// draw a blank window (wailsapp/wails#2977). Keep that when setting the icon.
 				Linux: &linux.Options{Icon: icon, ProgramName: "decant", WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
+				// The default is a folder in the roaming profile, named after the executable.
+				Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dirs.Data, "webview")},
 			}
 			desktopmenu.Configure(app)
 			started := app.OnStartup
@@ -66,24 +69,5 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Decant Desktop:", err)
 		alert(err.Error())
 		os.Exit(1)
-	}
-}
-
-// alert shows a startup error, such as a busy port, in a dialog. Launches from Finder or an app
-// menu have no terminal to show it in. Linux uses zenity (GNOME and most others) or kdialog (KDE),
-// whichever is installed. Without either, the error goes only to standard error.
-func alert(message string) {
-	switch runtime.GOOS {
-	case "darwin":
-		const script = `on run argv
-			display alert "Decant Desktop" message (item 1 of argv) as critical
-		end run`
-		_ = exec.Command("/usr/bin/osascript", "-e", script, "--", message).Run()
-	case "linux":
-		if zenity, err := exec.LookPath("zenity"); err == nil {
-			_ = exec.Command(zenity, "--error", "--no-markup", "--title=Decant Desktop", "--text="+message).Run()
-		} else if kdialog, err := exec.LookPath("kdialog"); err == nil {
-			_ = exec.Command(kdialog, "--title", "Decant Desktop", "--error", message).Run()
-		}
 	}
 }

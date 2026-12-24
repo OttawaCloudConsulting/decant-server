@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"hash"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,7 +62,7 @@ func (o *Offline) Verify(database string, db os.FileInfo, id string) error {
 	if err != nil {
 		return err
 	}
-	if got != binding(id, db, o.root) {
+	if got != binding(id, identity(db), identity(o.root)) {
 		return errors.New("cache: database and blob directory do not match")
 	}
 	fmt.Fprintf(o.sum, "%q %q %s %d %d\n", database, o.dir.Name(), got, db.Size(), db.ModTime().UnixNano())
@@ -127,19 +126,6 @@ func (o *Offline) Check(d blob.Digest, size int64) (Candidate, error) {
 	return o.check(context.Background(), d, size)
 }
 
-// A layer may take seconds to hash. Stop between reads when the app quits.
-type digestReader struct {
-	ctx  context.Context
-	file *os.File
-}
-
-func (r digestReader) Read(b []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.file.Read(b)
-}
-
 func (o *Offline) check(ctx context.Context, d blob.Digest, size int64) (Candidate, error) {
 	dir, err := o.openShard(d)
 	if err != nil {
@@ -160,11 +146,11 @@ func (o *Offline) check(ctx context.Context, d blob.Digest, size int64) (Candida
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Size != size || uint64(st.Dev) != uint64(o.root.Sys().(*syscall.Stat_t).Dev) {
 		return Candidate{}, fmt.Errorf("cache: unsafe candidate %s", name)
 	}
-	h := sha256.New()
-	if _, err := io.Copy(h, digestReader{ctx, f}); err != nil {
+	got, err := digestOf(ctx, f)
+	if err != nil {
 		return Candidate{}, err
 	}
-	if blob.Digest(h.Sum(nil)) != d {
+	if got != d {
 		return Candidate{}, fmt.Errorf("cache: content does not match digest %s", name)
 	}
 	fmt.Fprintf(o.sum, "%s %d %d\n", name, st.Ino, st.Ctim.Nano())

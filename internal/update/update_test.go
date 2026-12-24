@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -134,8 +135,18 @@ func (f *feed) hash() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// needsUnix skips tests of the macOS and Linux updaters, which check file owners and run a shell
+// script. Decant does not update itself on Windows.
+func needsUnix(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs Unix file owners and a shell")
+	}
+}
+
 func newManager(t *testing.T, f *feed, current string) *Manager {
 	t.Helper()
+	needsUnix(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -625,7 +636,7 @@ func TestSweep(t *testing.T) {
 	filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			rel, _ := filepath.Rel(dir, path)
-			left = append(left, rel)
+			left = append(left, filepath.ToSlash(rel))
 		}
 		return nil
 	})
@@ -803,6 +814,7 @@ func TestAnUnsupportedSystemSeesTheReleaseButCannotDownload(t *testing.T) {
 // appImageManager runs as Decant started from root/Apps/Decant.AppImage, mounted at root/mount.
 func appImageManager(t *testing.T, f *feed, current string) (*Manager, string, map[string]string) {
 	t.Helper()
+	needsUnix(t)
 	f.name = appImageName
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

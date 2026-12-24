@@ -50,17 +50,15 @@ func TestBlobIsReadableOnlyAfterCommit(t *testing.T) {
 }
 
 func TestNewClearsAbandonedStaging(t *testing.T) {
-	ctx := context.Background()
 	root := t.TempDir()
 	s, err := blobfs.New(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := s.Stage(ctx)
-	if err != nil {
+	// A crash closes the staged file. Windows cannot delete one this process still holds open.
+	if err := os.WriteFile(filepath.Join(root, "staging", "blob-abandoned"), []byte("half a tarball"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w.Write([]byte("half a tarball"))
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}

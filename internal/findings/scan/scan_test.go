@@ -12,7 +12,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -292,6 +294,19 @@ func TestReport(t *testing.T) {
 	}
 }
 
+// fakeTrivy puts a trivy in dir that records its arguments in a file named args and prints report.
+// It returns the program's path.
+func fakeTrivy(t *testing.T, dir, report string) string {
+	t.Helper()
+	path, script := filepath.Join(dir, "trivy"), "#!/bin/sh\necho \"$@\" >\"${0%/*}/args\"\necho '"+report+"'\n"
+	if runtime.GOOS == "windows" {
+		path, script = path+".cmd", "@echo %* >\"%~dp0args\"\r\n@type \"%~dp0report.json\"\r\n"
+		check(t, os.WriteFile(filepath.Join(dir, "report.json"), []byte(report), 0600))
+	}
+	check(t, os.WriteFile(path, []byte(script), 0700))
+	return path
+}
+
 func TestRevisionChangesDuringScan(t *testing.T) {
 	ctx := t.Context()
 	s, img, m := fixture(t)
@@ -304,7 +319,7 @@ func TestRevisionChangesDuringScan(t *testing.T) {
 	}
 	dir := t.TempDir()
 	report := fmt.Sprintf(`{"SchemaVersion":2,"ArtifactType":"container_image","Metadata":{"ImageID":%q}}`, digest([]byte("{}")))
-	check(t, os.WriteFile(filepath.Join(dir, "trivy"), []byte("#!/bin/sh\necho '"+report+"'\n"), 0700))
+	fakeTrivy(t, dir, report)
 	t.Setenv("PATH", dir)
 	if more, err := s.work(ctx); !more || err == nil {
 		t.Fatalf("changed revision accepted: more=%v err=%v", more, err)
@@ -317,6 +332,11 @@ func TestRevisionChangesDuringScan(t *testing.T) {
 	}
 	if fs := lookup(t, s, img.Digest); fs.Gen != 1 || fs.ByVersion[0].State != core.Complete || !fs.AsOf.Equal(m.UpdatedAt) {
 		t.Fatalf("new revision not published: %+v", fs)
+	}
+	args, err := os.ReadFile(filepath.Join(dir, "args"))
+	check(t, err)
+	if !strings.HasSuffix(strings.TrimSpace(string(args)), "--input .") {
+		t.Errorf("Trivy cannot open an absolute Windows path as its input: %s", args)
 	}
 }
 
@@ -352,13 +372,13 @@ func TestDesktopScanStatus(t *testing.T) {
 			t.Errorf("scan status %q, want %q", got, state)
 		}
 	}
-	check(t, os.WriteFile(filepath.Join(bin, "trivy"), []byte("#!/bin/sh\n"), 0700))
+	program := fakeTrivy(t, bin, "")
 	want("unavailable")
 	check(t, os.WriteFile(filepath.Join(s.cacheDir, "db", "trivy.db"), []byte("db"), 0600))
 	want("active")
 	m.NextUpdate = time.Now().Add(-time.Minute)
 	setDB(t, s, m)
 	want("stale")
-	check(t, os.Remove(filepath.Join(bin, "trivy")))
+	check(t, os.Remove(program))
 	want("unavailable")
 }

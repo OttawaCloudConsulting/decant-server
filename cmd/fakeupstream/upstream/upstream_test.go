@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -57,12 +58,12 @@ func TestServesNPMFiles(t *testing.T) {
 	write(t, dir, "/left-pad", "", "left-pad full")
 	write(t, dir, "/is-number/-/is-number-7.0.0.tgz", "", "tarball")
 
-	if got := File(dir, httptest.NewRequest(http.MethodGet, "/@sideway/formula", nil)); got != dir+"/@sideway%2Fformula" {
+	if got := File(dir, httptest.NewRequest(http.MethodGet, "/@sideway/formula", nil)); got != filepath.Join(dir, "@sideway%2Fformula") {
 		t.Errorf("File = %q", got)
 	}
 	r := httptest.NewRequest(http.MethodGet, "/is-number", nil)
 	r.Header.Set("Accept", abbreviated+"; q=1.0, application/json; q=0.8, */*")
-	if got := File(dir, r); got != dir+"/is-number.abbreviated" {
+	if got := File(dir, r); got != filepath.Join(dir, "is-number.abbreviated") {
 		t.Errorf("File for the abbreviated packument = %q", got)
 	}
 	wantFile(t, get(h, "/is-number", ""), "full", "application/json")

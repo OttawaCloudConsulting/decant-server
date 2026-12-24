@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/OttawaCloudConsulting/decant-server/internal/cache/blob"
 )
@@ -102,7 +103,7 @@ func (w *staged) Commit(ctx context.Context) (blob.Digest, error) {
 	err := w.f.Sync()
 	err = errors.Join(err, w.f.Close())
 	if err == nil {
-		err = os.Rename(w.f.Name(), final)
+		err = publish(w.f.Name(), final, d)
 	}
 	w.done = true
 	if err != nil {
@@ -120,11 +121,61 @@ func (w *staged) Abort() error {
 	return errors.Join(w.f.Close(), os.Remove(w.f.Name()))
 }
 
-// syncDir makes a rename into dir durable.
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
+const marker = ".decant-catalog"
+
+func binding(id, db, root string) string { return id + " " + db + " " + root + "\n" }
+
+// bind writes the marker that ties root to a catalog ID and database. A restore copies the catalog
+// ID but changes both file IDs. A database copy alone must never authorize deletion.
+func (s *Store) bind(id, db, root string) error {
+	want := binding(id, db, root)
+	old, err := readMarker(s.root)
+	if err == nil {
+		if old == want {
+			return nil
+		}
+		fields := strings.Fields(old)
+		if len(fields) != 3 || fields[0] != id || fields[2] == root {
+			return errors.New("cache: blob directory already belongs to a different database")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.CreateTemp(s.staging(), "catalog-")
 	if err != nil {
 		return err
 	}
-	return errors.Join(f.Sync(), f.Close())
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(want)
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), filepath.Join(s.root, marker)); err != nil {
+		return err
+	}
+	return syncDir(s.root)
+}
+
+func shardDigest(shard, name string) (blob.Digest, bool) {
+	d, err := blob.ParseDigest(name)
+	return d, err == nil && d.String() == name && name[:2] == shard
+}
+
+// A layer may take seconds to hash. Stop between reads when the app quits.
+type digestReader struct {
+	ctx  context.Context
+	file *os.File
+}
+
+func (r digestReader) Read(b []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.file.Read(b)
+}
+
+func digestOf(ctx context.Context, f *os.File) (blob.Digest, error) {
+	h := sha256.New()
+	_, err := io.Copy(h, digestReader{ctx, f})
+	return blob.Digest(h.Sum(nil)), err
 }

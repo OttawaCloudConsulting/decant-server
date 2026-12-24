@@ -135,10 +135,14 @@ type desktopDirs struct{ Data, Trivy, Update string }
 // userDesktopDirs follows each platform's conventions. macOS keeps everything but updates in
 // ~/Library/Application Support/Decant. Linux follows the XDG Base Directory specification:
 // $XDG_DATA_HOME/decant (~/.local/share/decant) and $XDG_CACHE_HOME/decant (~/.cache/decant).
+// Windows keeps everything in %LocalAppData%\Decant, because %AppData% can roam to other computers.
 func userDesktopDirs(goos string) (desktopDirs, error) {
 	cache, cacheErr := os.UserCacheDir()
 	if goos != "linux" {
 		config, err := os.UserConfigDir()
+		if goos == "windows" {
+			config, err = cache, cacheErr
+		}
 		if err != nil {
 			return desktopDirs{}, err
 		}
@@ -167,7 +171,7 @@ func userDesktopDirs(goos string) (desktopDirs, error) {
 	}, nil
 }
 
-func desktop(port int, window func(http.Handler) error) error {
+func desktop(port int, window func(http.Handler, desktopDirs) error) error {
 	dirs, err := userDesktopDirs(runtime.GOOS)
 	if err != nil {
 		return err
@@ -186,7 +190,8 @@ func desktop(port int, window func(http.Handler) error) error {
 		return err
 	}
 	cfg.TrivyCacheDir = dirs.Trivy
-	return runWithOptions(context.Background(), cfg, "", window, runOptions{updates: desktopUpdates(dirs.Update)})
+	open := func(site http.Handler) error { return window(site, dirs) }
+	return runWithOptions(context.Background(), cfg, "", open, runOptions{updates: desktopUpdates(dirs.Update)})
 }
 
 // Desktop has no pull credentials or trusted proxies. Never fall back to

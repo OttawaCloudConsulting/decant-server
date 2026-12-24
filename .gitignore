@@ -40,3 +40,6 @@ config.local.*
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Windows icon and file details, made during a build
+*.syso

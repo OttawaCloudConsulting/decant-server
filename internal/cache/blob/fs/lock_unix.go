@@ -9,8 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
+
+	"github.com/OttawaCloudConsulting/decant-server/internal/cache/blob"
 )
 
 func lockDirectory(root string) (*os.File, error) {
@@ -25,15 +26,9 @@ func lockDirectory(root string) (*os.File, error) {
 	return dir, nil
 }
 
-const marker = ".decant-catalog"
-
 func identity(info os.FileInfo) string {
 	st := info.Sys().(*syscall.Stat_t)
 	return fmt.Sprintf("%d:%d", st.Dev, st.Ino)
-}
-
-func binding(id string, db, root os.FileInfo) string {
-	return id + " " + identity(db) + " " + identity(root) + "\n"
 }
 
 func readMarker(root string) (string, error) {
@@ -49,8 +44,7 @@ func readMarker(root string) (string, error) {
 	return string(b), err
 }
 
-// Bind records the service's configured pair. A restore copies the catalog ID
-// but changes both inodes. A database copy alone must never authorize deletion.
+// Bind records the service's configured pair. See bind.
 func (s *Store) Bind(database, id string) error {
 	db, err := os.Stat(database)
 	if err != nil {
@@ -60,30 +54,17 @@ func (s *Store) Bind(database, id string) error {
 	if err != nil {
 		return err
 	}
-	want := binding(id, db, root)
-	old, err := readMarker(s.root)
-	if err == nil {
-		if old == want {
-			return nil
-		}
-		fields := strings.Fields(old)
-		if len(fields) != 3 || fields[0] != id || fields[2] == identity(root) {
-			return fmt.Errorf("cache: blob directory already belongs to a different database")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	f, err := os.CreateTemp(s.staging(), "catalog-")
+	return s.bind(id, identity(db), identity(root))
+}
+
+// publish moves a finished staged file to its canonical path.
+func publish(staged, final string, _ blob.Digest) error { return os.Rename(staged, final) }
+
+// syncDir makes a rename into dir durable.
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	_, err = f.WriteString(want)
-	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	if err := os.Rename(f.Name(), filepath.Join(s.root, marker)); err != nil {
-		return err
-	}
-	return s.lock.Sync()
+	return errors.Join(f.Sync(), f.Close())
 }

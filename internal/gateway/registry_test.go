@@ -85,6 +85,7 @@ func newImageFixture(t *testing.T, wrap ...func(blob.Store) blob.Store) *imageFi
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { blobs.Close() })
 	var store blob.Store = blobs
 	for _, w := range wrap {
 		store = w(store)
