@@ -1,0 +1,5 @@
+# Tests check recorded files against digests, and the app embeds text files. Git for Windows would
+# otherwise rewrite their line endings at checkout and change both.
+* text=auto eol=lf
+testdata/** -text
+**/testdata/** -text

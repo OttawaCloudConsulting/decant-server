@@ -134,6 +134,7 @@ func newMavenFixture(t *testing.T, corrupt ...string) *mvnFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { blobs.Close() })
 	up, _ := url.Parse(f.upstream.URL + "/")
 	f.cache, err = cache.New(ctx, f.db, cache.Config{
 		Repos: []cache.Repo{{ID: mavenRepo, Upstream: up}},

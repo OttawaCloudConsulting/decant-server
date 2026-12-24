@@ -18,7 +18,7 @@ declare global {
   }
 }
 
-// The desktop account names the operating system, because Linux has no Command key.
+// The desktop account names the operating system, because only a Mac has a Command key.
 let platform = 'darwin'
 
 export function setPlatform(value = 'darwin') {
@@ -26,14 +26,14 @@ export function setPlatform(value = 'darwin') {
 }
 
 function keys(letter: string) {
-  return (platform === 'linux' ? 'Ctrl+' : 'Command-') + letter
+  return (platform === 'darwin' ? 'Command-' : 'Ctrl+') + letter
 }
 
 // shortcut maps a key press to a desktop command. macOS uses Command-, for Settings and Command-[
-// and Command-] for Back and Forward. Linux uses Ctrl+, and Alt+Left and Alt+Right.
+// and Command-] for Back and Forward. Linux and Windows use Ctrl+, and Alt+Left and Alt+Right.
 export function shortcut(event: KeyboardEvent): 'settings' | 'back' | 'forward' | undefined {
   if (event.shiftKey) return undefined
-  if (platform === 'linux') {
+  if (platform !== 'darwin') {
     if (event.key === ',' && event.ctrlKey && !event.metaKey && !event.altKey) return 'settings'
     if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && event.altKey && !event.ctrlKey && !event.metaKey)
       return event.key === 'ArrowLeft' ? 'back' : 'forward'

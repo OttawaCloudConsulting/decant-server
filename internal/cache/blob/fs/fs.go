@@ -102,7 +102,7 @@ func (w *staged) Commit(ctx context.Context) (blob.Digest, error) {
 	err := w.f.Sync()
 	err = errors.Join(err, w.f.Close())
 	if err == nil {
-		err = os.Rename(w.f.Name(), final)
+		err = publish(w.f.Name(), final, d)
 	}
 	w.done = true
 	if err != nil {
@@ -118,13 +118,4 @@ func (w *staged) Abort() error {
 	}
 	w.done = true
 	return errors.Join(w.f.Close(), os.Remove(w.f.Name()))
-}
-
-// syncDir makes a rename into dir durable.
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	return errors.Join(f.Sync(), f.Close())
 }

@@ -20,12 +20,13 @@ go build -o bin/decant ./cmd/decant
 go test ./...
 ```
 
-Decant Desktop (the desktop app) is built with separate scripts for macOS and Linux:
+Decant Desktop (the desktop app) is built with separate scripts for macOS, Linux and Windows:
 
 - **macOS:** On a Mac, run `scripts/desktop/build-macos.sh [vX.Y.Z]` to produce `dist/Decant.app`, the `Decant-macOS.dmg` disk image installer, and `Decant-macOS.zip` (the archive the macOS app's Settings screen downloads for in-app updates), along with `.sha256` checksum files for the disk image and archive.
 - **Linux:** On an `x86_64` machine with Docker, run `scripts/desktop/build-linux.sh [vMAJOR.MINOR.PATCH]` to package an AppImage (a single-file Linux application that runs without installation), writing `dist/Decant-Linux-x86_64.AppImage` (the file the `x86_64` Linux app's Settings screen downloads for in-app updates) and its `sha256sum` checksum file `dist/Decant-Linux-x86_64.AppImage.sha256`. The build runs inside a pinned Ubuntu 22.04 container so the output runs on Ubuntu 22.04 and newer distributions.
+- **Windows:** On an `x86_64` machine with Go, run `scripts\desktop\build-windows.ps1 [vMAJOR.MINOR.PATCH]` in PowerShell to produce `dist\Decant.exe`. It is unsigned, there is no installer yet, and the app does not update itself. It needs the WebView2 runtime, which Windows 11 includes, and keeps its data in `%LocalAppData%\Decant`.
 
-For either script, passing a release tag such as `v0.15.0` stamps that version into the app; omitting it produces a development build that offers every release as an update.
+For any of these scripts, passing a release tag such as `v0.15.0` stamps that version into the app; omitting it produces a development build that offers every release as an update.
 
 On Linux, the AppImage uses the system's WebKitGTK 4.1 library (`libwebkit2gtk-4.1-0` on Debian and Ubuntu) rather than bundling its own copy. When that library is missing, starting the app prints the install command for the distribution (and shows it in a dialog when available) and exits. Its static runtime includes Filesystem in Userspace (FUSE) support, so it does not require `libfuse2`, though mounting the AppImage normally still needs the setuid `fusermount3` helper from the `fuse3` package on the host. Without a working FUSE mount, such as in a container, set `APPIMAGE_EXTRACT_AND_RUN=1` to run the AppImage without mounting it. Following X Desktop Group (XDG) Base Directory conventions, the Linux app stores its database (`desktop.db`) and package cache (`blobs/`) in `$XDG_DATA_HOME/decant` (`~/.local/share/decant` by default), its Trivy vulnerability database in `$XDG_CACHE_HOME/decant/trivy` (`~/.cache/decant/trivy` by default), and its update downloads and staged copies in `$XDG_CACHE_HOME/decant/update` (`~/.cache/decant/update` by default). On `x86_64` Linux, Decant Desktop installs updates itself from Settings when launched from a user-owned AppImage in a writable directory. After building, run `scripts/desktop/test-linux.sh` to verify the checksum and test the AppImage in throwaway Docker containers across Ubuntu, Debian, Fedora, and Arch Linux.
 

@@ -513,6 +513,15 @@ func TestUserDesktopDirs(t *testing.T) {
 			t.Errorf("XDG_DATA_HOME=%q XDG_CACHE_HOME=%q: got %+v, %v; want %+v", c.dataHome, c.cacheHome, got, err, want)
 		}
 	}
+	if runtime.GOOS == "windows" {
+		t.Setenv("LocalAppData", home)
+		got, err := userDesktopDirs("windows")
+		data := filepath.Join(home, "Decant")
+		want := desktopDirs{Data: data, Trivy: filepath.Join(data, "trivy"), Update: filepath.Join(data, "update"), WebView: filepath.Join(data, "webview")}
+		if err != nil || got != want {
+			t.Errorf("windows: got %+v, %v; want %+v", got, err, want)
+		}
+	}
 	if runtime.GOOS == "darwin" {
 		got, err := userDesktopDirs("darwin")
 		support := filepath.Join(home, "Library", "Application Support", "Decant")

@@ -194,6 +194,7 @@ func newFixtureWith(t testing.TB, s setup) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { blobs.Close() })
 	up, _ := url.Parse(f.upstream.URL)
 	f.cache, err = cache.New(ctx, f.db, cache.Config{
 		Repos: []cache.Repo{{ID: repo, Upstream: up}, {ID: other, Upstream: up}},

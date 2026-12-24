@@ -163,6 +163,7 @@ func newPyPIFixture(t *testing.T) *pyFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { blobs.Close() })
 	up, _ := url.Parse(f.upstream.URL + "/")
 	files, _ := url.Parse(f.upstream.URL + "/packages/")
 	c, err := cache.New(ctx, f.db, cache.Config{

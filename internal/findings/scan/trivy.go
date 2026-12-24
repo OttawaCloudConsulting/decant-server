@@ -74,7 +74,7 @@ func (s *Source) scan(ctx context.Context, img Image) ([]core.Finding, error) {
 	// Keep ambient Trivy filters, server settings and service credentials out
 	// of the subprocess. The layout and the DB are its only inputs.
 	cmd.Dir = dir
-	cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir}
+	isolate(cmd, dir)
 	var data reportBytes
 	cmd.Stdout = &data
 	if err := cmd.Run(); err != nil {

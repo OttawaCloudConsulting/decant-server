@@ -70,7 +70,7 @@ func newNuGetFixture(t *testing.T, corrupt ...string) *nugetFixture {
 		if err != nil {
 			return err
 		}
-		rel := filepath.ToSlash(strings.TrimPrefix(p, nugetFixtures+"/"))
+		rel := strings.TrimPrefix(filepath.ToSlash(p), nugetFixtures+"/")
 		if strings.HasPrefix(rel, "v3/catalog0/") {
 			var leaf map[string]any
 			if err := json.Unmarshal(body, &leaf); err != nil {
@@ -131,6 +131,7 @@ func newNuGetFixture(t *testing.T, corrupt ...string) *nugetFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { blobs.Close() })
 	up, _ := url.Parse(f.upstream.URL + "/")
 	f.cache, err = cache.New(ctx, f.db, cache.Config{
 		Repos: []cache.Repo{{ID: nugetRepo, Upstream: up}},
