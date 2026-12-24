@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: windows
+run-name: Windows installer for ${{ github.ref_name }}
+
+# Start it on a release tag. The windows-signing environment accepts only v* tags, and a reviewer
+# approves each signing job.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+
+jobs:
+  # Builds without any signing rights, and tests the unsigned installer before anyone is asked to approve.
+  build:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the app
+        run: scripts\desktop\build-windows.ps1 $env:GITHUB_REF_NAME
+
+      - name: Build the unsigned installer
+        run: scripts\desktop\package-windows.ps1 $env:GITHUB_REF_NAME
+
+      - name: Install, start and uninstall it
+        run: scripts\desktop\test-windows.ps1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-app
+          path: dist/Decant.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  # Order matters, because signing changes a file: the app, the uninstaller, the installer that
+  # holds both, and then the checksum.
+  sign:
+    needs: [build]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: windows-signing
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only to collect the licences of the modules in the app.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-app
+          path: dist
+
+      - name: Sign in to Azure
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: 50609c21-a83f-42f7-a1d6-e7574127e44c
+          tenant-id: fec61b45-9a50-424e-8b63-b583b1a90197
+          subscription-id: 38420f92-0058-4d4a-a085-79a1fdab4fde
+
+      - name: Sign the app
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: occsigning
+          certificate-profile-name: decant-public
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          files: ${{ github.workspace }}\dist\Decant.exe
+
+      - name: Write the uninstaller
+        id: uninstaller
+        run: |
+          scripts\desktop\package-windows.ps1 $env:GITHUB_REF_NAME -SignedUninstaller
+          $file = @(Get-ChildItem dist\uninstaller\uninst-*.e32)
+          if ($file.Count -ne 1) { throw 'Expected one uninstaller to sign.' }
+          "file=$($file[0].FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Sign the uninstaller
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: occsigning
+          certificate-profile-name: decant-public
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          files: ${{ steps.uninstaller.outputs.file }}
+
+      - name: Build the installer from the signed files
+        run: scripts\desktop\package-windows.ps1 $env:GITHUB_REF_NAME -SignedUninstaller
+
+      - name: Sign the installer
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: occsigning
+          certificate-profile-name: decant-public
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          files: ${{ github.workspace }}\dist\Decant-Windows-x86_64-Setup.exe
+
+      - name: Check every signature, then install, start and uninstall
+        run: scripts\desktop\test-windows.ps1 -Publisher 'Ottawa Cloud Consulting Inc.'
+
+      # The same format as sha256sum: lower case, two spaces, and a line feed.
+      - name: Record the checksum
+        run: |
+          $name = 'Decant-Windows-x86_64-Setup.exe'
+          $hash = (Get-FileHash "dist\$name").Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$PWD\dist\$name.sha256", "$hash  $name`n")
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Decant-Windows-x86_64-Setup
+          path: |
+            dist/Decant-Windows-x86_64-Setup.exe
+            dist/Decant-Windows-x86_64-Setup.exe.sha256
+          if-no-files-found: error
