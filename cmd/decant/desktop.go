@@ -130,8 +130,7 @@ func desktopUpdates(dir string) *update.Manager {
 // desktopDirs are where Decant Desktop keeps its files. Data holds the database and the blobs it
 // lists, together, so that a cache cleaner cannot remove blobs the database still lists. Trivy and
 // Update hold files Decant can download again. Update is empty when there is no cache directory.
-// WebView holds the browser engine's profile, and is set only on Windows.
-type desktopDirs struct{ Data, Trivy, Update, WebView string }
+type desktopDirs struct{ Data, Trivy, Update string }
 
 // userDesktopDirs follows each platform's conventions. macOS keeps everything but updates in
 // ~/Library/Application Support/Decant. Linux follows the XDG Base Directory specification:
@@ -139,20 +138,11 @@ type desktopDirs struct{ Data, Trivy, Update, WebView string }
 // Windows keeps everything in %LocalAppData%\Decant, because %AppData% can roam to other computers.
 func userDesktopDirs(goos string) (desktopDirs, error) {
 	cache, cacheErr := os.UserCacheDir()
-	if goos == "windows" {
-		if cacheErr != nil {
-			return desktopDirs{}, cacheErr
-		}
-		data := filepath.Join(cache, "Decant")
-		return desktopDirs{
-			Data:    data,
-			Trivy:   filepath.Join(data, "trivy"),
-			Update:  filepath.Join(data, "update"),
-			WebView: filepath.Join(data, "webview"),
-		}, nil
-	}
 	if goos != "linux" {
 		config, err := os.UserConfigDir()
+		if goos == "windows" {
+			config, err = cache, cacheErr
+		}
 		if err != nil {
 			return desktopDirs{}, err
 		}
@@ -181,7 +171,7 @@ func userDesktopDirs(goos string) (desktopDirs, error) {
 	}, nil
 }
 
-func desktop(port int, window func(http.Handler) error) error {
+func desktop(port int, window func(http.Handler, desktopDirs) error) error {
 	dirs, err := userDesktopDirs(runtime.GOOS)
 	if err != nil {
 		return err
@@ -200,7 +190,8 @@ func desktop(port int, window func(http.Handler) error) error {
 		return err
 	}
 	cfg.TrivyCacheDir = dirs.Trivy
-	return runWithOptions(context.Background(), cfg, "", window, runOptions{updates: desktopUpdates(dirs.Update)})
+	open := func(site http.Handler) error { return window(site, dirs) }
+	return runWithOptions(context.Background(), cfg, "", open, runOptions{updates: desktopUpdates(dirs.Update)})
 }
 
 // Desktop has no pull credentials or trusted proxies. Never fall back to

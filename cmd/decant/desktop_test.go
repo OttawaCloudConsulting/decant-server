@@ -517,7 +517,7 @@ func TestUserDesktopDirs(t *testing.T) {
 		t.Setenv("LocalAppData", home)
 		got, err := userDesktopDirs("windows")
 		data := filepath.Join(home, "Decant")
-		want := desktopDirs{Data: data, Trivy: filepath.Join(data, "trivy"), Update: filepath.Join(data, "update"), WebView: filepath.Join(data, "webview")}
+		want := desktopDirs{Data: data, Trivy: filepath.Join(data, "trivy"), Update: filepath.Join(data, "update")}
 		if err != nil || got != want {
 			t.Errorf("windows: got %+v, %v; want %+v", got, err, want)
 		}

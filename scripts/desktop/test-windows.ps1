@@ -18,9 +18,7 @@ $ErrorActionPreference = 'Stop'
 $dist = (Resolve-Path (Join-Path $PSScriptRoot '..\..\dist')).Path
 $setup = Join-Path $dist 'Decant-Windows-x86_64-Setup.exe'
 $key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0F5C0E-2D3B-4C57-9E0B-7A1D5E0C9A42}_is1'
-foreach ($hive in 'HKCU:', 'HKLM:') {
-    if (Test-Path "$hive\$key") { throw 'Decant Desktop is already installed. Uninstall it before this test.' }
-}
+if (Test-Path "HKCU:\$key") { throw 'Decant Desktop is already installed. Uninstall it before this test.' }
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Decant Desktop.lnk'
 
 function Assert($condition, [string]$message) {
@@ -52,7 +50,7 @@ $savedData = $env:LOCALAPPDATA
 $running = $null
 try {
     Assert-Signed $setup
-    $code = Invoke-Quiet $setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$app`"", "/LOG=`"$temp\install.log`"")
+    $code = Invoke-Quiet $setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$app`"")
     Assert ($code -eq 0) "the installer exits with 0 ($code)"
     $exe = Join-Path $app 'Decant.exe'
     $uninstaller = Join-Path $app 'unins000.exe'

@@ -278,6 +278,38 @@ jobs:
       - name: Open the AppImage on mainstream distributions
         run: scripts/desktop/test-linux.sh
 
+  # Runs the Windows-only code, which no other job compiles into a test, and the unsigned installer.
+  desktop-windows:
+    needs: [preflight]
+    if: needs.preflight.outputs.run_desktop == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: "0"
+      GOFLAGS: -tags=desktop,production
+      ALLOWED: MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,Unlicense,CC0-1.0,blessing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check the Windows desktop entry point and dependencies
+        shell: bash
+        run: |
+          go vet ./cmd/decant ./internal/cache/blob/fs
+          go test ./cmd/decant ./internal/cache/blob/fs ./internal/ui ./internal/findings/scan ./internal/update
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./cmd/decant
+          go run github.com/google/go-licenses/v2@v2.0.1 check ./cmd/decant --allowed_licenses="$ALLOWED" --ignore github.com/OttawaCloudConsulting/decant-server
+
+      - run: scripts\desktop\build-windows.ps1
+      - run: scripts\desktop\package-windows.ps1
+      - run: scripts\desktop\test-windows.ps1
+
   image:
     needs: [preflight]
     if: github.event_name == 'pull_request' && needs.preflight.outputs.run_image == 'true'

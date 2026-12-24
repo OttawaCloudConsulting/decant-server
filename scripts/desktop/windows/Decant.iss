@@ -16,7 +16,6 @@ VersionInfoVersion={#FileVersion}
 ; Installs for the current user, so it needs no administrator.
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\Decant
-DisableDirPage=auto
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -28,9 +27,7 @@ SetupIconFile={#Stage}\Decant.ico
 UninstallDisplayIcon={app}\Decant.exe
 LicenseFile=LICENSE
 WizardStyle=modern
-Compression=lzma2
 SolidCompression=yes
-CloseApplications=yes
 RestartApplications=no
 #ifdef SignedUninstallerDir
 ; The compiler writes the uninstaller here and stops until that file carries a signature.
@@ -43,7 +40,7 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [InstallDelete]
 ; An upgrade must not keep the licences of modules that it no longer contains.
-Type: filesandordirs; Name: "{app}\licences"
+Type: filesandordirs; Name: "{app}\licences\modules"
 
 [Files]
 Source: "dist\Decant.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -51,7 +48,7 @@ Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "NOTICE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSES\*"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
-Source: "{#Stage}\licences\*"; DestDir: "{app}\licences"; Flags: ignoreversion recursesubdirs
+Source: "dist\licences\*"; DestDir: "{app}\licences"; Flags: ignoreversion recursesubdirs
 Source: "cmd\decant\skills\*"; DestDir: "{app}\skills"; Flags: ignoreversion recursesubdirs
 
 [Icons]

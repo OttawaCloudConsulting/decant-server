@@ -12,9 +12,10 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"runtime"
+	"path/filepath"
 
 	"github.com/OttawaCloudConsulting/decant-server/cmd/decant/internal/desktopmenu"
+	_ "github.com/OttawaCloudConsulting/decant-server/cmd/decant/internal/dllsearch"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -38,12 +39,8 @@ func main() {
 		fmt.Println(version())
 		return
 	}
-	var dirs desktopDirs
 	if err == nil {
-		dirs, err = userDesktopDirs(runtime.GOOS)
-	}
-	if err == nil {
-		err = desktop(port, func(site http.Handler) error {
+		err = desktop(port, func(site http.Handler, dirs desktopDirs) error {
 			app := &options.App{
 				Title: "Decant Desktop",
 				Width: 1280, Height: 860,
@@ -54,7 +51,7 @@ func main() {
 				// draw a blank window (wailsapp/wails#2977). Keep that when setting the icon.
 				Linux: &linux.Options{Icon: icon, ProgramName: "decant", WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
 				// The default is a folder in the roaming profile, named after the executable.
-				Windows: &windows.Options{WebviewUserDataPath: dirs.WebView},
+				Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dirs.Data, "webview")},
 			}
 			desktopmenu.Configure(app)
 			started := app.OnStartup

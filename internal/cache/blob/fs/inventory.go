@@ -86,11 +86,6 @@ func shard(rel string) bool {
 	return dir == "sha256/" && len(name) == 2 && strings.Trim(name, "0123456789abcdef") == ""
 }
 
-func shardDigest(shard, name string) (blob.Digest, bool) {
-	d, err := blob.ParseDigest(name)
-	return d, err == nil && d.String() == name && name[:2] == shard
-}
-
 // Usage sums committed blob sizes without locking out pulls or hashing contents.
 // A concurrent commit or purge may be reflected in the next reading.
 func (s *Store) Usage(ctx context.Context) (int64, error) {

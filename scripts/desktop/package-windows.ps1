@@ -8,13 +8,14 @@ Usage: scripts\desktop\package-windows.ps1 [vMAJOR.MINOR.PATCH] [-SignedUninstal
 
 Give the tag that build-windows.ps1 was given. Needs Go, Git for Windows and Inno Setup 6.3 or
 later; set ISCC to the path of ISCC.exe if it is not in its usual folder.
+-ReuseLicences takes dist\licences from an earlier run, and then needs only Inno Setup.
 
 Writes dist\Decant-Windows-x86_64-Setup.exe, unsigned and without a checksum: sign it first.
 
 -SignedUninstaller also puts a signed uninstaller in the installer. It takes two runs. The first
 writes dist\uninstaller\uninst-*.e32 and no installer. Sign that file, then run this again.
 #>
-param([string]$Tag = '', [switch]$SignedUninstaller)
+param([string]$Tag = '', [switch]$SignedUninstaller, [switch]$ReuseLicences)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $root
@@ -33,19 +34,21 @@ if ($stamped -ne $fileVersion) { throw "dist\Decant.exe has file version $stampe
 $iscc = $env:ISCC
 if (-not $iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
 if (-not (Test-Path $iscc)) { throw "Inno Setup 6 is not at $iscc. Install it, or set ISCC." }
-# Another bash.exe on the path can belong to WSL, which cannot run the Windows Go.
-$bash = Join-Path (& git --exec-path) '..\..\..\bin\bash.exe'
-if (-not (Test-Path $bash)) { throw 'Git for Windows is needed for its Bash.' }
-
 $out = Join-Path $root 'dist'
+$licences = Join-Path $out 'licences'
+if (-not $ReuseLicences) {
+    # Another bash.exe on the path can belong to WSL, which cannot run the Windows Go.
+    $bash = Join-Path (& git --exec-path) '..\..\..\bin\bash.exe'
+    if (-not (Test-Path $bash)) { throw 'Git for Windows is needed for its Bash.' }
+    if (Test-Path $licences) { Remove-Item -Recurse -Force $licences }
+    & $bash scripts/image/licences.sh ($licences.Replace('\', '/')) dist/Decant.exe
+    if ($LASTEXITCODE -ne 0) { throw 'Collecting the licences failed.' }
+}
 $setup = Join-Path $out 'Decant-Windows-x86_64-Setup.exe'
 if (Test-Path $setup) { Remove-Item $setup }
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('decant-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory $stage | Out-Null
 try {
-    & $bash scripts/image/licences.sh ($stage.Replace('\', '/') + '/licences') dist/Decant.exe
-    if ($LASTEXITCODE -ne 0) { throw 'Collecting the licences failed.' }
-
     # An .ico file is a list of images. Windows reads PNG images in it.
     Add-Type -AssemblyName System.Drawing
     $source = [Drawing.Image]::FromFile((Join-Path $root 'cmd\decant\Decant.png'))
