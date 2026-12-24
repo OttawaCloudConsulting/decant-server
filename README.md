@@ -2,6 +2,35 @@
 
 Decant is a self-hosted package gateway. It caches upstream artifacts and applies access rules and security policy before serving them to a client. It supports npm, PyPI, Maven, NuGet, OCI images and Helm charts. A web console provides policy management, audit history and explanations for blocked requests.
 
+Point a package manager or container client at Decant, and it checks each version against known vulnerability advisories and your policy rules before serving it. When it refuses an npm, PyPI, Maven or NuGet package, the error names the package, the version, the reason and a request ID you can look up in the console.
+
+## Download
+
+Decant Desktop runs the local gateway and web console in one app.
+
+- **macOS** (Apple silicon and Intel, macOS 14 or later): [Decant-macOS.dmg](https://github.com/OttawaCloudConsulting/decant-server/releases/latest)
+- **Linux** (x86_64 AppImage): [Decant-Linux-x86_64.AppImage](https://github.com/OttawaCloudConsulting/decant-server/releases/latest)
+- **Windows** (x86_64 installer): [Decant-Windows-x86_64-Setup.exe](https://github.com/OttawaCloudConsulting/decant-server/releases/latest)
+- **Server** (Linux container): `ghcr.io/ottawacloudconsulting/decant-server`
+
+Each desktop download has a `.sha256` checksum file on the [Releases](https://github.com/OttawaCloudConsulting/decant-server/releases) page.
+
+## Try it with one npm command
+
+Open Decant Desktop, then run this in an npm project with a lockfile. It leaves your global npm configuration unchanged.
+
+```sh
+npm ci --registry=http://127.0.0.1:4874/npm/
+```
+
+If Decant refuses a package, the error looks like this:
+
+```text
+decant refused aws-cdk-lib@2.232.1 (severity_high), request ID 01a28509c35e7efd93d8ae9ad10f47cd
+```
+
+Paste the request ID into **Request lookup** in the console to see the advisories and the fixed versions. The [desktop user guide](https://ottawacloudconsulting.github.io/decant-docs/desktop-guide/) walks through a full example.
+
 ## Get started
 
 - **macOS desktop app** — Use the [macOS desktop guide](https://ottawacloudconsulting.github.io/decant-docs/desktop/) to build, install, and update the app and try a local npm pull. To skip building, download the disk image from [Releases](https://github.com/OttawaCloudConsulting/decant-server/releases).
