@@ -2,6 +2,7 @@
 
 import { ApiError, type Account } from './api.ts'
 import type { Repositories } from './decisions.ts'
+import { ociDigest, type RuleDraft } from './rule-draft.ts'
 import { h, type Child, type El } from './tree.ts'
 
 export interface Range { introduced?: string; fixed?: string; last_affected?: string }
@@ -110,8 +111,8 @@ export function ruleTable(me: Account, rules: Rule[]): El {
     }))))
 }
 
-function select(name: string, label: string, options: [string, string][], selected = ''): El {
-  return h('label', {}, label, h('select', { name },
+function select(name: string, label: string, options: [string, string][], selected = '', attrs: Record<string, string> = {}): El {
+  return h('label', {}, label, h('select', { name, ...attrs },
     ...options.map(([value, text]) => h('option', { value, ...(value === selected ? { selected: '' } : {}) }, text))))
 }
 
@@ -119,20 +120,88 @@ function input(name: string, label: string, attrs: Record<string, string> = {}):
   return h('label', {}, label, h('input', { name, autocomplete: 'off', ...attrs }))
 }
 
-export function ruleForm(me: Account, config: Repositories): El {
+// The value of a "Choose…" option. An empty Ecosystem or Repository means Any, so a draft that
+// cannot fill one in must not leave it empty. No ecosystem or repository ID contains a "?".
+const unresolved = '?'
+const choose: [string, string] = [unresolved, 'Choose…']
+type Field = (name: string) => string
+export const targetFields = { ecosystem: 'Ecosystem', repository: 'Repository', name: 'Package name', exact: 'Exact versions' } as const
+export type TargetField = keyof typeof targetFields
+
+const listed = (versions: string) => versions.split(/[\s,]+/).filter(Boolean)
+const ecosystemOf = (repository: string, config: Repositories) => config.repositories.find(r => r.id === repository)?.ecosystem
+const image = (field: Field, config: Repositories) => field('ecosystem') === 'oci' || ecosystemOf(field('repository'), config) === 'oci'
+
+// unresolvedFields names the target fields that still need a value before a draft can be dry-run.
+export function unresolvedFields(field: Field, config: Repositories): TargetField[] {
+  const ecosystem = field('ecosystem')
+  const repository = field('repository')
+  const holds = ecosystemOf(repository, config)
+  const exact = listed(field('exact'))
+  const missing: Record<TargetField, boolean> = {
+    ecosystem: ecosystem === unresolved,
+    repository: repository === unresolved || (!!holds && !!ecosystem && ecosystem !== unresolved && ecosystem !== holds),
+    name: field('name_kind') !== 'any' && !field('name'),
+    exact: field('versions') === 'exact' &&
+      (!exact.length || (image(field, config) && !exact.every(ociDigest))),
+  }
+  return (Object.keys(targetFields) as TargetField[]).filter(name => missing[name])
+}
+
+export function draftHint(field: Field, config: Repositories): string {
+  const missing = unresolvedFields(field, config)
+  if (!missing.length) return ''
+  return 'Before the dry-run, choose: ' + missing.map(name => targetFields[name]).join(', ') + '.' +
+    (missing.includes('exact') && image(field, config) ? ' For an image, enter its full sha256 digest.' : '')
+}
+
+export function defaultExpiry(now: Date): string {
+  const at = new Date(now)
+  at.setDate(at.getDate() + 30)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`
+}
+
+// draftValues gives the form's first values for a draft. A value that is missing or not valid here
+// becomes a "Choose…" state, never Any or All versions.
+function draftValues(draft: RuleDraft, config: Repositories, now: Date): Record<string, string> {
+  const ecosystem = config.repositories.some(r => r.ecosystem === draft.ecosystem) ? draft.ecosystem! : unresolved
+  const repo = config.repositories.find(r => r.id === draft.repository && (ecosystem === unresolved || r.ecosystem === ecosystem))
+  const version = draft.version ?? ''
+  // Exact versions is a list, so a separator inside one version would name others.
+  const single = !/[\s,]/.test(version) && ((ecosystem !== 'oci' && repo?.ecosystem !== 'oci') || ociDigest(version))
+  return {
+    ecosystem, repository: repo?.id ?? unresolved, name_kind: 'exact', name: draft.package ?? '',
+    versions: 'exact', exact: single ? version : '', expires: defaultExpiry(now),
+  }
+}
+
+export function ruleForm(me: Account, config: Repositories, draft?: RuleDraft, now = new Date()): El {
   const ecosystems = [...new Set(config.repositories.map(r => r.ecosystem))].sort()
-  return h('form', { id: 'rule-form', class: 'stack', 'data-mode': 'add' },
-    h('h2', {}, 'Propose a rule'),
+  const values = draft ? draftValues(draft, config, now) : {}
+  const value = (name: string) => values[name] ?? ''
+  const missing = draft ? unresolvedFields(value, config) : []
+  const options = (name: TargetField, all: [string, string][]) => value(name) === unresolved ? [choose, ...all] : all
+  const invalid = (name: TargetField): Record<string, string> => missing.includes(name) ? { 'aria-invalid': 'true' } : {}
+  const typed = (name: TargetField, attrs: Record<string, string>) => draft
+    ? { ...attrs, value: value(name), placeholder: 'Choose…', ...invalid(name) } : attrs
+  const hint = draft ? draftHint(value, config) : ''
+  return h('form', { id: 'rule-form', class: 'stack', 'data-mode': 'add',
+    ...(draft ? { tabindex: '-1', 'aria-labelledby': 'rule-form-title' } : {}) },
+    h('h2', draft ? { id: 'rule-form-title' } : {}, 'Propose a rule'),
+    ...(draft ? [h('div', { id: 'draft-hint', role: 'status' }, ...(hint ? [h('p', { class: 'warning' }, hint)] : []))] : []),
     h('fieldset', { class: 'stack' }, h('legend', {}, 'Target'),
       h('div', { class: 'line' },
-        select('ecosystem', 'Ecosystem', [['', 'Any ecosystem'], ...ecosystems.map(e => [e, e] as [string, string])]),
-        select('repository', 'Repository', [['', 'Any repository'], ...config.repositories.map(r => [r.id, r.id] as [string, string])])),
+        select('ecosystem', 'Ecosystem', options('ecosystem', [['', 'Any ecosystem'], ...ecosystems.map(e => [e, e] as [string, string])]),
+          value('ecosystem'), invalid('ecosystem')),
+        select('repository', 'Repository', options('repository', [['', 'Any repository'], ...config.repositories.map(r => [r.id, r.id] as [string, string])]),
+          value('repository'), invalid('repository'))),
       h('div', { class: 'line' },
         select('name_kind', 'Package match', [['exact', 'Exact name'], ['prefix', 'Name prefix'], ['any', 'Any package']]),
-        input('name', 'Package name', { spellcheck: 'false' })),
+        input('name', 'Package name', typed('name', { spellcheck: 'false' }))),
       h('div', { class: 'line' },
-        select('versions', 'Versions', [['all', 'All versions'], ['exact', 'Exact versions'], ['range', 'Version range']]),
-        input('exact', 'Exact versions', { placeholder: '1.2.3, 1.2.4', spellcheck: 'false' })),
+        select('versions', 'Versions', [['all', 'All versions'], ['exact', 'Exact versions'], ['range', 'Version range']], value('versions')),
+        input('exact', 'Exact versions', typed('exact', { placeholder: '1.2.3, 1.2.4', spellcheck: 'false' }))),
       ...(ecosystems.includes('oci') ? [h('small', {}, 'For OCI, choose all versions or exact sha256 digests. Image tags can change.')] : []),
       ...(ecosystems.includes('helm') ? [h('small', {}, 'For Helm, use chart versions such as 1.2.3.')] : []),
       h('div', { class: 'line' },
@@ -145,8 +214,12 @@ export function ruleForm(me: Account, config: Repositories): El {
     select('action', 'Action', Object.entries(actions), 'block'),
     ...(can(me, 'administer') ? [] : [h('small', {}, 'Only an administrator commits a hard-block rule. Anyone here may dry-run one.')]),
     h('label', {}, 'Reason', h('textarea', { name: 'reason', rows: '2' })),
-    input('expires', 'Expires', { type: 'datetime-local' }),
-    h('button', { class: 'primary' }, 'Dry-run'))
+    input('expires', 'Expires', { type: 'datetime-local', ...(draft ? { value: value('expires') } : {}) }),
+    draft
+      ? h('div', { class: 'line' },
+        h('button', { class: 'primary', 'aria-describedby': 'draft-hint', ...(missing.length ? { disabled: '' } : {}) }, 'Dry-run'),
+        h('button', { type: 'button', id: 'new-rule' }, 'Propose a new rule instead'))
+      : h('button', { class: 'primary' }, 'Dry-run'))
 }
 
 export function deleteForm(rule: Rule): El {
@@ -160,7 +233,7 @@ export function deleteForm(rule: Rule): El {
       h('button', { type: 'button', id: 'new-rule' }, 'Propose a new rule instead')))
 }
 
-export function rulesView(me: Account, rules: Rule[], config: Repositories): El {
+export function rulesView(me: Account, rules: Rule[], config: Repositories, draft?: RuleDraft, now = new Date()): El {
   return h('section', { class: 'policy stack' },
     h('div', { class: 'line' }, h('h1', {}, 'Rules'),
       h('button', { type: 'button', id: 'refresh-rules', class: 'refresh' }, 'Refresh')),
@@ -169,18 +242,21 @@ export function rulesView(me: Account, rules: Rule[], config: Repositories): El 
     h('div', { id: 'rule-status', 'aria-live': 'polite' }),
     h('div', { id: 'rule-list' }, ruleTable(me, rules)),
     h('div', { class: 'split' },
-      h('section', { id: 'proposal', class: 'panel' }, ruleForm(me, config)),
+      h('section', { id: 'proposal', class: 'panel' }, ruleForm(me, config, draft, now)),
       h('div', { id: 'dry-run', class: 'stack', 'aria-live': 'polite' })))
 }
 
-export function ruleFrom(field: (name: string) => string): Rule {
+// ruleFrom reads the form. For a draft, config is given, and a target field that is not resolved is an error.
+export function ruleFrom(field: Field, config?: Repositories): Rule {
+  const hint = draftHint(field, config ?? { repositories: [], gateway_url: '' })
+  if (hint && (config || field('ecosystem') === unresolved || field('repository') === unresolved)) throw new Error(hint)
   const target: Rule['target'] = { name: { kind: field('name_kind') }, versions: {} }
   if (field('ecosystem')) target.ecosystem = field('ecosystem')
   if (field('repository')) target.repository = field('repository')
   if (target.name.kind !== 'any') target.name.value = field('name')
   const mode = field('versions')
   if (target.ecosystem === 'oci' && mode === 'range') throw new Error('OCI images require all versions or exact sha256 digests.')
-  if (mode === 'exact') target.versions.exact = field('exact').split(/[\s,]+/).filter(Boolean)
+  if (mode === 'exact') target.versions.exact = listed(field('exact'))
   else if (mode === 'range') {
     const range: Range = {}
     if (field('introduced')) range.introduced = field('introduced')

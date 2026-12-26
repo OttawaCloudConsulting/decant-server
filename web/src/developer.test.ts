@@ -6,8 +6,9 @@ import { api, ApiError } from './api.ts'
 import { scanStatus, type Decision } from './decisions.ts'
 import { checkFile, checkLimit, checkView, denied, problem, pulledView, reportView, rowsView, severityChart, summary, visible, type Report, type Row } from './developer-report.ts'
 import { secretBanner, snippet, snippets, tokenList, tokenRequest, tokenState, tokensView, type Token } from './developer-tokens.ts'
-import { suggestions } from './pulled-filters.ts'
+import { suggestions, type Filter } from './pulled-filters.ts'
 import { imageScanningDisabled } from './request-page.ts'
+import { ruleDraft } from './rule-draft.ts'
 import type { Child, El } from './tree.ts'
 
 function text(child: Child): string {
@@ -400,5 +401,46 @@ test('hostile package, version, advisory, entry and skipped strings stay text', 
       assert.ok(nodes(tree).every(n => !n.attrs.href || n.attrs.href.startsWith('https://')))
       assert.ok(nodes(tree).every(n => !n.attrs.class?.includes('<')))
     }
+  }
+})
+
+test('each pulled and checked row offers Add Rule for its own version, through every view of the table', () => {
+  const digest = 'sha256:' + 'a'.repeat(64)
+  const report: Report = { ...pulledFixture(230), addRule: true }
+  const image = (version: string, extra: Partial<Decision>): Row =>
+    ({ ...report.versions[0]!, repository: 'images', package: { ecosystem: 'oci', name: 'pkg-image' }, version, decision: decision(version, extra) })
+  report.versions.push(image(digest, {}), image('latest', { digest }), image('3.22', {}))
+  const targets = (tree: El) => nodes(tree).filter(n => 'data-add-rule' in n.attrs).map(n => {
+    assert.deepEqual([n.tag, n.attrs.type, text(n)], ['button', 'button', 'Add Rule'])
+    return ruleDraft(n.attrs['data-add-rule']!.slice('/rules'.length))
+  })
+  const filters: Filter[] = [
+    { severities: [], query: '', page: 0 }, { severities: [], query: '', page: 2 }, { severities: ['high'], query: 'pkg-1', page: 0 },
+    { severities: [], query: '', page: 1, sort: { column: 'Version', direction: 'descending' } },
+  ]
+  for (const kind of ['pulled', 'check'] as const) {
+    for (const filter of filters) {
+      const v = visible(report, filter)
+      const table = rowsView(kind, v, filter)
+      assert.deepEqual(targets(table), v.rows.map(r => ({ ecosystem: r.package.ecosystem, repository: r.repository, package: r.package.name,
+        ...(r.package.ecosystem === 'npm' ? { version: r.version } : r.version === '3.22' ? {} : { version: digest }) })))
+      const rows = nodes(table).filter(n => n.tag === 'tr')
+      assert.equal(text(rows[0]!.kids.at(-1)!), 'Rule')
+      assert.ok(rows.every(r => r.kids.length === rows[0]!.kids.length))
+    }
+    const images = targets(reportView(kind, report, { severities: [], query: 'pkg-image', page: 0 }))
+    assert.deepEqual(images.map(d => d?.version), [digest, digest, undefined])
+  }
+})
+
+test('without the permission to add rules the tables have no Rule column', () => {
+  const filter = { severities: [], query: '', page: 0 }
+  for (const kind of ['pulled', 'check'] as const) {
+    const plain = reportView(kind, pulledFixture(3), filter)
+    assert.doesNotMatch(text(plain), /Add Rule/)
+    const heads = nodes(plain).filter(n => n.tag === 'thead').flatMap(nodes).filter(n => n.tag === 'th').map(text)
+    assert.equal(heads.includes('Rule'), false)
+    const rows = nodes(plain).filter(n => n.tag === 'tr')
+    assert.ok(rows.every(r => r.kids.length === heads.length))
   }
 })

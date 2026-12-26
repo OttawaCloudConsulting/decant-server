@@ -56,6 +56,7 @@
 .developer .table-scroll :is(th, td) small { display: block }
 .developer .table-scroll .severity { white-space: nowrap }
 .developer .table-scroll .number { text-align: right }
+.developer .add-rule { white-space: nowrap }
 .developer .findings { display: grid; gap: .45rem; min-width: 15rem; margin: 0; padding: 0; list-style: none }
 .developer .findings .summary { display: block; color: var(--muted) }
 .developer .effect-block { color: var(--danger) }

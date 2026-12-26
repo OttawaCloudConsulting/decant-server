@@ -4,6 +4,7 @@ import { api, ApiError } from './api.ts'
 import type { Repositories } from './decisions.ts'
 import { checkFile, checkView, denied, pager, problem, pulledView, reportView, rowsView, summary, tableBody, visible, type Kind, type Report } from './developer-report.ts'
 import { bindPulledFilters, type Filter } from './pulled-filters.ts'
+import { bindAddRule, mayAddRule } from './rule-draft.ts'
 import { render } from './render.ts'
 import { draw, field, imageScanningDisabled, type Page } from './request-page.ts'
 import { banner } from './shell.ts'
@@ -56,7 +57,8 @@ function filters(content: HTMLElement, signal: AbortSignal, kind: Kind, shown: (
   return redraw
 }
 
-async function loadScanStatus(page: Page, report: Report) {
+async function prepare(page: Page, report: Report) {
+  report.addRule = mayAddRule(page.me)
   if (report.versions.some(r => r.package.ecosystem === 'oci' && r.decision.data === 'pending')) {
     report.imageScanningDisabled = await imageScanningDisabled(page)
   }
@@ -67,10 +69,11 @@ async function pulled(page: Page, content: HTMLElement) {
   const filter: Filter = { severities: [], query: '', page: 0 }
   let report: Report | null = null
   const redraw = filters(content, signal, 'pulled', () => report, filter)
+  bindAddRule(content, page)
   async function load() {
     try {
       const next = await api<Report>('/pulled', 'GET', undefined, signal)
-      await loadScanStatus(page, next)
+      await prepare(page, next)
       if (signal.aborted) return
       report = next
       filter.page = 0
@@ -111,6 +114,7 @@ async function check(page: Page, content: HTMLElement) {
   const results = content.querySelector('#report')!
   let report: Report | null = null
   const redraw = filters(content, signal, 'check', () => report, filter)
+  bindAddRule(content, page)
   content.addEventListener('input', event => {
     if (!(event.target instanceof HTMLInputElement) || event.target.id !== 'filter-package') return
     filter.query = event.target.value
@@ -135,7 +139,7 @@ async function check(page: Page, content: HTMLElement) {
     draw(status, h('span', {}, 'Checking ', file.name, '…'))
     try {
       const next = await checkFile(file, field(data, 'format'), data.getAll('repository').map(String).filter(Boolean), signal)
-      await loadScanStatus(page, next)
+      await prepare(page, next)
       if (signal.aborted) return
       report = next
       Object.assign(filter, { severities: [], query: '', page: 0 })

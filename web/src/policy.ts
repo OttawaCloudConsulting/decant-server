@@ -2,12 +2,14 @@
 
 import { api, ApiError } from './api.ts'
 import type { Repositories } from './decisions.ts'
+import { ruleDraft } from './rule-draft.ts'
 import { draw, field, type Page } from './request-page.ts'
 import {
-  deleteForm, dryRunFailure, dryRunView, problem, ruleForm, ruleFrom, rulesView, ruleTable,
-  type DryRun, type Proposal, type Rule, type RuleList,
+  deleteForm, draftHint, dryRunFailure, dryRunView, problem, ruleForm, ruleFrom, rulesView, ruleTable, targetFields, unresolvedFields,
+  type DryRun, type Proposal, type Rule, type RuleList, type TargetField,
 } from './rules.ts'
 import { cacheControls, cacheSize, loadSettings, nextGenerationTag, rowsOf, saved, saveFailure, saveSettings, settingsFrom, settingsView, updateView, type SettingsForm, type UpdateStatus } from './settings.ts'
+import { render } from './render.ts'
 import { h } from './tree.ts'
 
 export async function policyPage(page: Page, path: string) {
@@ -30,16 +32,27 @@ function repositories(signal: AbortSignal) {
 async function rulesPage(page: Page) {
   const { me, signal, fail } = page
   const content = byId('content')
+  let draft = ruleDraft(location.search)
   const [list, config] = await Promise.all([api<RuleList>('/rules', 'GET', undefined, signal), repositories(signal)])
   if (signal.aborted) return
   let rules = list.rules
   let removing: Rule | undefined
   let previewed: Proposal | undefined
   let previewRevision = 0
-  draw(content, rulesView(me, rules, config))
+  let running = false
+  draw(content, rulesView(me, rules, config, draft))
+  if (draft) {
+    const form = byId('rule-form')
+    form.focus({ preventScroll: true })
+    form.scrollIntoView({ block: 'start' })
+  }
 
   function propose(rule?: Rule) {
     removing = rule
+    if (draft) {
+      draft = undefined
+      history.replaceState(null, '', '/rules')
+    }
     invalidate()
     draw(byId('proposal'), rule ? deleteForm(rule) : ruleForm(me, config))
     byId('rule-status').replaceChildren()
@@ -52,11 +65,28 @@ async function rulesPage(page: Page) {
     byId('dry-run').replaceChildren()
   }
 
+  // checkDraft marks the target fields that a draft still needs, and allows Dry-run once there are none.
+  function checkDraft(form: HTMLFormElement) {
+    if (!draft) return
+    const data = new FormData(form)
+    const value = (name: string) => field(data, name)
+    const missing = unresolvedFields(value, config)
+    for (const name of Object.keys(targetFields) as TargetField[]) {
+      const control = form.querySelector(`[name="${name}"]`)!
+      if (missing.includes(name)) control.setAttribute('aria-invalid', 'true')
+      else control.removeAttribute('aria-invalid')
+    }
+    const hint = draftHint(value, config)
+    const box = byId('draft-hint')
+    if (box.textContent !== hint) box.replaceChildren(...(hint ? [render(document, h('p', { class: 'warning' }, hint))] : []))
+    form.querySelector<HTMLButtonElement>('button.primary')!.disabled = running || missing.length > 0
+  }
+
   async function dryRun(form: HTMLFormElement) {
     const data = new FormData(form)
     let proposal: Proposal
     try {
-      proposal = form.dataset.mode === 'delete' && removing?.id ? { delete: removing.id } : { add: ruleFrom(name => field(data, name)) }
+      proposal = form.dataset.mode === 'delete' && removing?.id ? { delete: removing.id } : { add: ruleFrom(name => field(data, name), draft && config) }
     } catch (err) {
       draw(byId('dry-run'), dryRunFailure(err))
       return
@@ -64,6 +94,7 @@ async function rulesPage(page: Page) {
     const ticket = ++previewRevision
     const button = form.querySelector<HTMLButtonElement>('button.primary')!
     button.disabled = true
+    running = true
     draw(byId('dry-run'), h('p', { class: 'panel' }, 'Running the dry-run…'))
     try {
       const run = await api<DryRun>('/rules/dry-run', 'POST', proposal, signal)
@@ -74,7 +105,9 @@ async function rulesPage(page: Page) {
       if (expired(err)) return fail(err)
       if (!signal.aborted && ticket === previewRevision) draw(byId('dry-run'), dryRunFailure(err))
     } finally {
+      running = false
       button.disabled = false
+      checkDraft(form)
     }
   }
 
@@ -119,8 +152,11 @@ async function rulesPage(page: Page) {
     event.preventDefault()
     void dryRun(event.target).catch(fail)
   }, { signal })
-  content.addEventListener('input', event => {
-    if (event.target instanceof Element && event.target.closest('#rule-form')) invalidate()
+  for (const type of ['input', 'change']) content.addEventListener(type, event => {
+    const form = event.target instanceof Element ? event.target.closest<HTMLFormElement>('#rule-form') : null
+    if (!form) return
+    if (type === 'input') invalidate()
+    checkDraft(form)
   }, { signal })
   content.addEventListener('click', event => {
     const button = event.target instanceof Element ? event.target.closest('button') : null
