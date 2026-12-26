@@ -4,6 +4,7 @@ import type { Account } from './api.ts'
 import { type AuditEvent, type Explanation, type Facts, type Repositories, ecosystemNames, liveDecision, scanStatus, stored } from './decisions.ts'
 import { chartReviewable, requestForm } from './exceptions.ts'
 import { requestLink } from './navigation.ts'
+import { addRuleButton, eventDraft, mayAddRule, packageDraft } from './rule-draft.ts'
 import { lookupForm } from './shell.ts'
 import { h, type El } from './tree.ts'
 
@@ -99,6 +100,11 @@ export function requiresPull(event: AuditEvent): boolean {
   return event.package?.ecosystem === 'helm' || !!event.detail?.platforms || event.kind === 'blob_denied'
 }
 
+export function requestRule(me: Account, event: AuditEvent, selected = 0): El[] {
+  const draft = mayAddRule(me) ? eventDraft(event, recordedVersions(event)[selected]?.version) : undefined
+  return draft ? [addRuleButton(draft)] : []
+}
+
 export function requestDetail(me: Account, event: AuditEvent, explanation?: Explanation, selected = 0, imageScanningDisabled = false): El {
   const versions = recordedVersions(event)
   const item = versions[selected]
@@ -119,7 +125,8 @@ export function requestDetail(me: Account, event: AuditEvent, explanation?: Expl
         h('p', {}, String(event.detail?.withheld ?? 0), ' versions withheld, ', String(event.detail?.passed_through ?? 0), ' passed through.'),
         h('label', {}, 'Recorded version', h('select', { id: 'version' }, ...versions.map(({ version, facts: f }, i) =>
           h('option', { value: String(i), ...(i === selected ? { selected: '' } : {}) },
-            version, f.effect === 3 && f.enforced ? ' (withheld)' : ' (passed through)'))))] : [])),
+            version, f.effect === 3 && f.enforced ? ' (withheld)' : ' (passed through)'))))] : []),
+      ...requestRule(me, event, selected)),
     ...(changed ? [h('p', { class: 'warning' }, 'The policy or advisories changed since this request.')] : []),
     h('div', { class: 'compare' },
       h('section', { class: 'panel stack' }, h('h2', {}, 'At request time'),
@@ -135,7 +142,8 @@ export function explained(me: Account, repo: string, explanation: Explanation, i
   return h('section', { class: 'stack' }, ...explanation.decisions.flatMap(d => [
     h('section', { class: 'panel stack' },
       h('h2', {}, explanation.package.name, ' ', d.version),
-      liveDecision(d, explanation.rules, explanation.package.ecosystem, imageScanningDisabled)),
+      liveDecision(d, explanation.rules, explanation.package.ecosystem, imageScanningDisabled),
+      ...(mayAddRule(me) ? [addRuleButton(packageDraft(repo, explanation.package, d.version, d.digest))] : [])),
     ...requestForm(me, repo, explanation.package.name, d.version),
   ]))
 }

@@ -5,7 +5,8 @@ import { test, type TestContext } from 'node:test'
 import { api, ApiError, type Account } from './api.ts'
 import type { Repositories } from './decisions.ts'
 import { policyPage } from './policy.ts'
-import { deleteForm, dryRunFailure, dryRunView, mayWrite, problem, ruleFrom, rulesView, ruleTable, type DryRun, type Rule } from './rules.ts'
+import { addRuleButton, bindAddRule, draftPath, ociDigest, packageDraft, ruleDraft, type RuleDraft } from './rule-draft.ts'
+import { defaultExpiry, deleteForm, dryRunFailure, dryRunView, mayWrite, problem, ruleForm, ruleFrom, rulesView, ruleTable, unresolvedFields, type DryRun, type Rule } from './rules.ts'
 import { cacheControls, cacheSize, loadSettings, nextGenerationTag, rowsOf, saveFailure, saveSettings, settingsFrom, settingsView, updateView, type SettingsForm, type Settings, type UpdateStatus } from './settings.ts'
 import type { Child, El } from './tree.ts'
 
@@ -289,11 +290,15 @@ test('the cache size reads in MB below 1 GB and in GB from there, rounded down',
   assert.doesNotMatch(text(settingsView(admin, defaults, config)), /Local cache|Size on disk/)
 })
 
-// The part of the DOM that the Settings page uses. A selector is a comma-separated list of tags, #ids and [names].
+// The part of the DOM that the Rules and Settings pages use. A selector is a comma-separated list of
+// #ids, [names], [name="value"] pairs, and tags with an optional class.
 class FakeElement {
   readonly attrs: Record<string, string> = {}
   kids: (FakeElement | string)[] = []
-  readonly listeners: ((event: { target: FakeElement }) => void)[] = []
+  readonly listeners: [string, (event: { target: FakeElement; preventDefault: () => void }) => void][] = []
+  parent: FakeElement | null = null
+  focused = 0
+  scrolled = 0
   readonly tag: string
   constructor(tag: string) {
     this.tag = tag
@@ -301,8 +306,31 @@ class FakeElement {
   setAttribute(name: string, value: string) {
     this.attrs[name] = value
   }
+  getAttribute(name: string) {
+    return this.attrs[name] ?? null
+  }
   hasAttribute(name: string) {
     return name in this.attrs
+  }
+  removeAttribute(name: string) {
+    delete this.attrs[name]
+  }
+  get value(): string {
+    if (this.tag !== 'select') return this.attrs.value ?? ''
+    const options = this.querySelectorAll('option')
+    return (options.find(o => o.hasAttribute('selected')) ?? options[0])?.attrs.value ?? ''
+  }
+  set value(value: string) {
+    if (this.tag !== 'select') {
+      this.attrs.value = value
+      return
+    }
+    const options = this.querySelectorAll('option')
+    assert.ok(options.some(o => o.attrs.value === value), `no option ${value} in ${this.attrs.name}`)
+    for (const option of options) {
+      if (option.attrs.value === value) option.attrs.selected = ''
+      else option.removeAttribute('selected')
+    }
   }
   get id() {
     return this.attrs.id ?? ''
@@ -318,10 +346,12 @@ class FakeElement {
     else delete this.attrs.disabled
   }
   append(...kids: (FakeElement | string)[]) {
+    for (const kid of kids) if (typeof kid !== 'string') kid.parent = this
     this.kids.push(...kids)
   }
   replaceChildren(...kids: (FakeElement | string)[]) {
-    this.kids = kids
+    this.kids = []
+    this.append(...kids)
   }
   get textContent(): string {
     return this.kids.map(kid => typeof kid === 'string' ? kid : kid.textContent).join('')
@@ -330,11 +360,16 @@ class FakeElement {
     this.kids = [value]
   }
   matches(selector: string): boolean {
-    return selector.split(', ').some(part => part.startsWith('#') ? this.id === part.slice(1)
-      : part.startsWith('[') ? part.slice(1, -1) in this.attrs : this.tag === part)
+    return selector.split(', ').some(part => {
+      const pair = /^\[([\w-]+)="(.*)"\]$/.exec(part)
+      if (pair) return this.attrs[pair[1]!] === pair[2]
+      const [tag, name] = part.split('.')
+      return part.startsWith('#') ? this.id === part.slice(1)
+        : part.startsWith('[') ? part.slice(1, -1) in this.attrs : this.tag === tag && (!name || this.attrs.class === name)
+    })
   }
   closest(selector: string): FakeElement | null {
-    return this.matches(selector) ? this : null
+    return this.matches(selector) ? this : this.parent?.closest(selector) ?? null
   }
   querySelectorAll(selector: string): FakeElement[] {
     return this.kids.flatMap(kid => typeof kid === 'string' ? [] : [...(kid.matches(selector) ? [kid] : []), ...kid.querySelectorAll(selector)])
@@ -342,13 +377,55 @@ class FakeElement {
   querySelector(selector: string): FakeElement | null {
     return this.querySelectorAll(selector)[0] ?? null
   }
-  addEventListener(type: string, listener: (event: { target: FakeElement }) => void) {
-    if (type === 'click') this.listeners.push(listener)
+  addEventListener(type: string, listener: (event: { target: FakeElement; preventDefault: () => void }) => void) {
+    this.listeners.push([type, listener])
   }
-  focus() {}
+  dispatch(type: string, target: FakeElement) {
+    for (const [name, listener] of this.listeners) if (name === type) listener({ target, preventDefault() {} })
+  }
+  focus() {
+    this.focused++
+  }
+  scrollIntoView() {
+    this.scrolled++
+  }
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve))
+
+class FakeFormData {
+  readonly form: FakeElement
+  constructor(form: FakeElement) {
+    this.form = form
+  }
+  get(name: string) {
+    return this.form.querySelector(`[name="${name}"]`)?.value ?? null
+  }
+}
+
+// fakePage puts an empty #content in a fake document until the test ends.
+function fakePage(t: TestContext, extra: Record<string, unknown> = {}): FakeElement {
+  const content = new FakeElement('main')
+  content.setAttribute('id', 'content')
+  const fakes: Record<string, unknown> = {
+    document: {
+      createElement: (tag: string) => new FakeElement(tag),
+      createElementNS: (_: string, tag: string) => new FakeElement(tag),
+      createTextNode: (value: string) => value,
+      getElementById: (id: string) => content.id === id ? content : content.querySelector('#' + id),
+    },
+    Element: FakeElement, HTMLFormElement: FakeElement, FormData: FakeFormData, ...extra,
+  }
+  for (const [name, value] of Object.entries(fakes)) {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => {
+      if (saved) Object.defineProperty(globalThis, name, saved)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+  }
+  return content
+}
 
 // openSettings shows the Settings page in a fake document. usage answers each read of the cache size in turn:
 // a number of bytes, a failing status as a string, or a promise of either to answer later.
@@ -367,22 +444,12 @@ async function openSettings(t: TestContext, me: Account, usage: (number | string
     const answer = await usage.shift()
     return typeof answer === 'number' ? json({ size_bytes: answer }) : json({ error: 'cache unavailable' }, Number(answer))
   })
-  const content = new FakeElement('main')
-  content.setAttribute('id', 'content')
-  const saved = { document: globalThis.document, Element: globalThis.Element }
-  globalThis.document = {
-    createElement: (tag: string) => new FakeElement(tag),
-    createElementNS: (_: string, tag: string) => new FakeElement(tag),
-    createTextNode: (value: string) => value,
-    getElementById: (id: string) => content.id === id ? content : content.querySelector('#' + id),
-  } as unknown as Document
-  globalThis.Element = FakeElement as unknown as typeof Element
-  t.after(() => Object.assign(globalThis, saved))
+  const content = fakePage(t)
   await policyPage({ me, signal: new AbortController().signal, fail: error => failures.push(error), navigate: () => {} }, '/settings')
   await settle()
   const click = async (label: string) => {
     const button = content.querySelectorAll('button').find(b => b.textContent === label)!
-    for (const listener of content.listeners) listener({ target: button })
+    content.dispatch('click', button)
     await settle()
   }
   const shown = (id: string) => content.querySelector('#' + id)?.textContent
@@ -513,4 +580,256 @@ test('the update section explains failures, blockers and development builds', ()
   const notes = nodes(updateView(update({ url: 'https://github.com/o/r/releases/tag/v0.14.2' }))).find(n => n.tag === 'a')!
   assert.deepEqual([notes.attrs.target, notes.attrs.rel], ['_blank', 'noreferrer'])
   assert.ok(!nodes(updateView(update({ state: 'current', url: 'https://x' }))).some(n => n.tag === 'a'))
+})
+
+const mixed: Repositories = { gateway_url: '', repositories: [
+  { id: 'npm-public', ecosystem: 'npm' }, { id: 'npm-private', ecosystem: 'npm' }, { id: 'pypi-public', ecosystem: 'pypi' }, { id: 'images', ecosystem: 'oci' },
+] }
+const lodash: RuleDraft = { ecosystem: 'npm', repository: 'npm-public', package: 'lodash', version: '4.17.20' }
+const imageDigest = 'sha256:' + 'a'.repeat(64)
+const alpine: RuleDraft = { ecosystem: 'oci', repository: 'images', package: 'library/alpine', version: imageDigest }
+const clock = new Date(2026, 11, 26, 9, 5, 59)
+
+// draftForm renders the form for a draft and reads its fields as the browser submits them.
+function draftForm(draft: RuleDraft | undefined) {
+  const form = ruleForm(policyAdmin, mixed, draft, clock)
+  const control = (name: string) => nodes(form).find(n => n.attrs.name === name)!
+  const value = (name: string) => {
+    const el = control(name)
+    if (el.tag !== 'select') return el.attrs.value ?? ''
+    return (nodes(el).find(n => 'selected' in n.attrs) ?? nodes(el).find(n => n.tag === 'option'))!.attrs.value!
+  }
+  const shown = (name: string) => text(nodes(control(name)).find(n => n.tag === 'option' && n.attrs.value === value(name))!)
+  const dryRun = buttons(form).find(b => text(b) === 'Dry-run')!
+  return { form, control, value, shown, blocked: 'disabled' in dryRun.attrs, missing: unresolvedFields(value, mixed),
+    hint: text(nodes(form).find(n => n.attrs.id === 'draft-hint') ?? '') }
+}
+
+test('a rule draft survives the URL, and a URL with no draft parameter has none', () => {
+  for (const draft of [lodash, alpine, { ...lodash, package: '@org/a b&c=d#e', version: '1.0.0+build.1' }]) {
+    const path = draftPath(draft)
+    assert.ok(path.startsWith('/rules?'))
+    assert.deepEqual(ruleDraft(path.slice('/rules'.length)), draft)
+  }
+  assert.equal(ruleDraft(''), undefined)
+  assert.equal(ruleDraft('?tab=1'), undefined)
+  assert.deepEqual(ruleDraft('?package='), {})
+  assert.deepEqual(ruleDraft('?package=%20ms%20&version=+'), { package: 'ms' })
+})
+
+test('a full draft fills in the form, and Dry-run needs nothing more', () => {
+  const { form, value, blocked, missing, hint } = draftForm(lodash)
+  assert.deepEqual(['ecosystem', 'repository', 'name_kind', 'name', 'versions', 'exact', 'action', 'scope', 'reason'].map(value),
+    ['npm', 'npm-public', 'exact', 'lodash', 'exact', '4.17.20', 'block', 'everyone', ''])
+  assert.deepEqual([blocked, missing, hint], [false, [], ''])
+  assert.doesNotMatch(text(form), /Choose/)
+  assert.deepEqual(ruleFrom(value, mixed), {
+    target: { ecosystem: 'npm', repository: 'npm-public', name: { kind: 'exact', value: 'lodash' }, versions: { exact: ['4.17.20'] } },
+    scope: { kind: 'everyone' }, action: 'block', expires: new Date(2027, 0, 25, 9, 5).toISOString(),
+  })
+  assert.ok(buttons(form).some(b => b.attrs.id === 'new-rule' && text(b) === 'Propose a new rule instead'))
+})
+
+test('a draft expires 30 days from now in local time', () => {
+  assert.equal(defaultExpiry(clock), '2027-01-25T09:05')
+  assert.equal(defaultExpiry(new Date(2028, 0, 31, 0, 0)), '2028-03-01T00:00')
+  assert.equal(draftForm(lodash).value('expires'), '2027-01-25T09:05')
+  assert.equal(clock.getDate(), 26)
+})
+
+test('no draft keeps the blank form', () => {
+  const { form, value, blocked } = draftForm(undefined)
+  assert.deepEqual(['ecosystem', 'repository', 'name_kind', 'name', 'versions', 'exact', 'action', 'expires'].map(value),
+    ['', '', 'exact', '', 'all', '', 'block', ''])
+  assert.equal(blocked, false)
+  assert.doesNotMatch(text(form), /Choose|Propose a new rule instead/)
+  assert.equal(nodes(form).some(n => n.attrs.id === 'draft-hint' || 'aria-invalid' in n.attrs), false)
+  assert.deepEqual(form.attrs, { id: 'rule-form', class: 'stack', 'data-mode': 'add' })
+})
+
+test('an image draft takes only a full sha256 digest', () => {
+  const full = draftForm(alpine)
+  assert.equal(full.blocked, false)
+  assert.deepEqual(ruleFrom(full.value, mixed).target,
+    { ecosystem: 'oci', repository: 'images', name: { kind: 'exact', value: 'library/alpine' }, versions: { exact: [imageDigest] } })
+  for (const version of ['latest', '3.22', 'sha256:abc', imageDigest.toUpperCase(), imageDigest + 'a', 'sha512:' + 'a'.repeat(64)]) {
+    assert.equal(ociDigest(version), false)
+    const { value, blocked, missing, hint } = draftForm({ ...alpine, version })
+    assert.deepEqual([value('versions'), value('exact'), blocked, missing], ['exact', '', true, ['exact']])
+    assert.match(hint, /Exact versions\. For an image, enter its full sha256 digest\./)
+  }
+  const { ecosystem: _, ...noEcosystem } = alpine
+  assert.deepEqual(draftForm({ ...noEcosystem, version: 'latest' }).missing, ['ecosystem', 'exact'])
+
+  const pkg = { ecosystem: 'oci', name: 'library/alpine' }
+  const other = 'sha256:' + 'b'.repeat(64)
+  assert.equal(packageDraft('images', pkg, imageDigest, other).version, imageDigest)
+  assert.equal(packageDraft('images', pkg, 'latest', other).version, other)
+  assert.equal('version' in packageDraft('images', pkg, 'latest'), false)
+  assert.equal('version' in packageDraft('charts', { ecosystem: 'helm', name: 'demo' }, undefined, other), false)
+})
+
+test('a draft never widens a rule: a value it lacks blocks Dry-run', () => {
+  const without = (name: keyof RuleDraft) => Object.fromEntries(Object.entries(lodash).filter(([key]) => key !== name))
+  for (const [draft, field, label] of [
+    [without('ecosystem'), 'ecosystem', 'Ecosystem'], [{ ...lodash, ecosystem: 'cargo' }, 'ecosystem', 'Ecosystem'],
+    [{ ...lodash, ecosystem: 'any' }, 'ecosystem', 'Ecosystem'], [{ ...lodash, ecosystem: '?' }, 'ecosystem', 'Ecosystem'],
+    [without('repository'), 'repository', 'Repository'], [{ ...lodash, repository: 'gone' }, 'repository', 'Repository'],
+    [{ ...lodash, repository: 'pypi-public' }, 'repository', 'Repository'],
+    [without('package'), 'name', 'Package name'],
+    [without('version'), 'exact', 'Exact versions'], [{ ...lodash, version: '4.17.20, 4.17.21' }, 'exact', 'Exact versions'],
+    [{ ...lodash, version: '4.17.20 4.17.21' }, 'exact', 'Exact versions'],
+  ] as const) {
+    const { control, value, shown, blocked, missing, hint } = draftForm(draft)
+    const what = JSON.stringify(draft)
+    assert.deepEqual([blocked, missing], [true, [field]], what)
+    assert.equal(hint, 'Before the dry-run, choose: ' + label + '.')
+    assert.equal(control(field).attrs['aria-invalid'], 'true')
+    if (control(field).tag === 'select') assert.equal(shown(field), 'Choose…', what)
+    else assert.deepEqual([value(field), control(field).attrs.placeholder], ['', 'Choose…'])
+    assert.deepEqual([value('name_kind'), value('versions')], ['exact', 'exact'])
+    assert.throws(() => ruleFrom(value, mixed), new RegExp('choose: ' + label))
+  }
+  const empty = draftForm({})
+  assert.deepEqual(empty.missing, ['ecosystem', 'repository', 'name', 'exact'])
+  assert.throws(() => ruleFrom(empty.value), /choose: Ecosystem, Repository/)
+  assert.throws(() => ruleFrom(name => name === 'repository' ? empty.value(name) : name === 'versions' ? 'all' : 'x'), /Repository/)
+})
+
+test('hostile draft values stay text in the form and in Add Rule', () => {
+  for (const value of ['left-pad<img src=x onerror=alert(1)>', '<script>window.__xss=1</script>', '"><svg onload=alert(1)>']) {
+    const search = '?' + new URLSearchParams({ ecosystem: value, repository: value, package: value, version: value })
+    const draft = ruleDraft(search)!
+    const { form, value: read, blocked } = draftForm(draft)
+    assert.equal(blocked, true)
+    assert.equal(read('name'), value)
+    assert.deepEqual(nodes(form).filter(n => Object.values(n.attrs).some(a => a.includes(value))).map(n => n.attrs.name),
+      /[\s,]/.test(value) ? ['name'] : ['name', 'exact'])
+    const button = addRuleButton(draft)
+    assert.equal(text(button), 'Add Rule')
+    assert.doesNotMatch(button.attrs['data-add-rule']!, /[<>"\s]/)
+    assert.deepEqual(ruleDraft(button.attrs['data-add-rule']!.slice('/rules'.length)), draft)
+    for (const tree of [form, button]) for (const n of nodes(tree)) {
+      assert.ok(!['img', 'script', 'svg'].includes(n.tag) && !Object.keys(n.attrs).some(key => /^on|^style$/i.test(key)))
+    }
+  }
+})
+
+test('Add Rule navigates in the app', t => {
+  const content = fakePage(t)
+  const paths: string[] = []
+  bindAddRule(content as unknown as HTMLElement,
+    { me: admin, signal: new AbortController().signal, fail() {}, navigate: path => { paths.push(path) } })
+  const button = new FakeElement('button')
+  button.setAttribute('data-add-rule', draftPath(lodash))
+  content.append(button, new FakeElement('button'))
+  for (const kid of content.kids) content.dispatch('click', kid as FakeElement)
+  assert.deepEqual(paths, ['/rules?ecosystem=npm&repository=npm-public&package=lodash&version=4.17.20'])
+})
+
+// openRules shows the Rules page for a URL in a fake document.
+async function openRules(t: TestContext, search: string) {
+  t.mock.timers.enable({ apis: ['Date'], now: clock })
+  const posts: [string, unknown][] = []
+  const urls: string[] = []
+  const failures: unknown[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const path = url.slice('/api/v1'.length)
+    if (init.method === 'GET') return Response.json(path === '/rules' ? { generation: 1, rules: [block] } : mixed)
+    const body = JSON.parse(String(init.body))
+    posts.push([path, body])
+    return Response.json(path === '/rules' ? { ...body, id: 'new' } : run(block))
+  })
+  const content = fakePage(t, {
+    location: { search }, history: { replaceState: (_: unknown, __: string, url: string) => { urls.push(url) } },
+  })
+  await policyPage({ me: policyAdmin, signal: new AbortController().signal, fail: error => failures.push(error), navigate() {} }, '/rules')
+  const form = () => content.querySelector('#rule-form')!
+  const control = (name: string) => form().querySelector(`[name="${name}"]`)!
+  const set = (name: string, value: string) => {
+    control(name).value = value
+    content.dispatch('input', control(name))
+    content.dispatch('change', control(name))
+  }
+  const submit = async () => {
+    content.dispatch('submit', form())
+    await settle()
+  }
+  const click = async (selector: string) => {
+    content.dispatch('click', content.querySelector(selector)!)
+    await settle()
+  }
+  return { content, posts, urls, failures, form, control, set, submit, click,
+    dryRun: () => form().querySelector('button.primary')!, hint: () => content.querySelector('#draft-hint')?.textContent }
+}
+
+const lodashRule = {
+  target: { ecosystem: 'npm', repository: 'npm-public', name: { kind: 'exact', value: 'lodash' }, versions: { exact: ['4.17.20'] } },
+  scope: { kind: 'everyone' }, action: 'block', expires: new Date(2027, 0, 25, 9, 5).toISOString(),
+}
+
+test('the Rules page dry-runs and commits a draft as it arrives, then clears it', async t => {
+  const page = await openRules(t, draftPath(lodash).slice('/rules'.length))
+  assert.deepEqual([page.form().focused, page.form().scrolled], [1, 1])
+  assert.deepEqual([page.dryRun().disabled, page.hint(), page.urls], [false, '', []])
+  await page.submit()
+  assert.deepEqual(page.posts, [['/rules/dry-run', { add: lodashRule }]])
+  assert.equal(page.dryRun().disabled, false)
+  assert.equal(page.control('name').value, 'lodash')
+  await page.click('#commit')
+  assert.deepEqual(page.posts[1], ['/rules', lodashRule])
+  assert.deepEqual(page.urls, ['/rules'])
+  assert.deepEqual(['ecosystem', 'repository', 'name', 'versions', 'exact', 'expires'].map(name => page.control(name).value), ['', '', '', 'all', '', ''])
+  assert.equal(page.hint(), undefined)
+  assert.equal(page.content.querySelector('#rule-status')!.textContent, 'Rule added.')
+  page.set('name', 'ms')
+  assert.equal(page.dryRun().disabled, false)
+  assert.deepEqual(page.failures, [])
+})
+
+test('the Rules page allows Dry-run as soon as the user fills in what a draft lacks', async t => {
+  const page = await openRules(t, '?ecosystem=cargo&repository=images&version=latest')
+  assert.equal(page.dryRun().disabled, true)
+  assert.equal(page.hint(), 'Before the dry-run, choose: Ecosystem, Package name, Exact versions. For an image, enter its full sha256 digest.')
+  await page.submit()
+  assert.deepEqual(page.posts, [])
+  assert.match(page.content.querySelector('#dry-run')!.textContent, /choose: Ecosystem, Package name, Exact versions/)
+  page.set('ecosystem', 'npm')
+  assert.match(page.hint()!, /choose: Repository, Package name, Exact versions/)
+  assert.equal(page.control('ecosystem').hasAttribute('aria-invalid'), false)
+  assert.equal(page.control('repository').getAttribute('aria-invalid'), 'true')
+  page.set('repository', 'npm-private')
+  page.set('name', 'lodash')
+  assert.equal(page.hint(), 'Before the dry-run, choose: Exact versions.')
+  assert.equal(page.dryRun().disabled, true)
+  page.set('exact', '4.17.20, 4.17.21')
+  assert.deepEqual([page.dryRun().disabled, page.hint()], [false, ''])
+  page.set('exact', ' ')
+  assert.equal(page.dryRun().disabled, true)
+  page.set('exact', '4.17.20')
+  await page.submit()
+  assert.deepEqual(page.posts, [['/rules/dry-run', { add: { ...lodashRule, target: { ...lodashRule.target, repository: 'npm-private' } } }]])
+})
+
+test('Propose a new rule instead and Delete leave the draft and its URL', async t => {
+  for (const [selector, heading] of [['#new-rule', 'Propose a rule'], ['[data-delete]', 'Remove a rule']] as const) {
+    await t.test(selector, async t => {
+      const page = await openRules(t, draftPath(lodash).slice('/rules'.length))
+      await page.click(selector)
+      assert.deepEqual(page.urls, ['/rules'])
+      assert.equal(page.form().querySelector('h2')!.textContent, heading)
+      assert.equal(page.hint(), undefined)
+      if (selector === '#new-rule') assert.deepEqual([page.control('name').value, page.control('versions').value], ['', 'all'])
+    })
+  }
+})
+
+test('the Rules page without a draft does not move focus or change the URL', async t => {
+  const page = await openRules(t, '')
+  assert.deepEqual([page.form().focused, page.form().scrolled, page.urls], [0, 0, []])
+  assert.equal(page.dryRun().disabled, false)
+  page.set('name', 'lodash')
+  assert.equal(page.dryRun().disabled, false)
+  await page.submit()
+  assert.deepEqual(page.posts, [['/rules/dry-run', { add: { target: { name: { kind: 'exact', value: 'lodash' }, versions: { all: true } }, scope: { kind: 'everyone' }, action: 'block' } }]])
 })

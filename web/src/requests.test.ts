@@ -6,7 +6,8 @@ import type { Account } from './api.ts'
 import type { Child, El } from './tree.ts'
 import { type AuditEvent, type Explanation, explainPath, osvLink, stored } from './decisions.ts'
 import { duration, displayDuration, mine } from './exceptions.ts'
-import { explained, notFound, refusalList, requestDetail, requestLookup } from './requests.ts'
+import { explained, notFound, refusalList, requestDetail, requestLookup, requestRule } from './requests.ts'
+import { mayAddRule } from './rule-draft.ts'
 import { shell } from './shell.ts'
 
 function text(child: Child): string {
@@ -171,4 +172,70 @@ test('Inspect a request explains where to find the ID and links to Audit trail; 
   const jump = all.find(n => n.attrs.id === 'jump')!
   assert.ok(!nodes(jump).some(n => 'aria-describedby' in n.attrs))
   assert.doesNotMatch(text(jump), /Audit trail/)
+})
+
+const developer = ['read_dashboards', 'own_tokens', 'explain_own', 'request_exception']
+const analyst = [...developer, 'explain_any', 'read_policy', 'read_users', 'decide_exception']
+const policyAdmin: Account = { ...me, permissions: [...developer, 'explain_any', 'read_policy', 'decide_exception', 'write_policy'] }
+
+// drafts reads the target of each Add Rule button in a tree.
+function drafts(tree: El) {
+  return nodes(tree).filter(n => n.attrs['data-add-rule']).map(n => {
+    assert.deepEqual([n.tag, n.attrs.type, text(n)], ['button', 'button', 'Add Rule'])
+    const url = new URL(n.attrs['data-add-rule']!, 'http://decant.invalid')
+    assert.equal(url.pathname, '/rules')
+    return Object.fromEntries(url.searchParams)
+  })
+}
+
+test('Add Rule needs both read_policy and write_policy', () => {
+  const all = [...policyAdmin.permissions, 'read_users', 'administer']
+  for (const [role, account, shown] of [
+    ['Desktop', { ...me, desktop: true, permissions: all }, true], ['Policy admin', policyAdmin, true], ['Admin', { ...me, permissions: all }, true],
+    ['Developer', { ...me, permissions: developer }, false], ['Viewer', { ...me, permissions: ['read_dashboards'] }, false],
+    ['Security analyst', { ...me, permissions: analyst }, false], ['write only', { ...me, permissions: ['write_policy'] }, false],
+  ] as const) {
+    const who: Account = { ...account, permissions: [...account.permissions] }
+    assert.equal(mayAddRule(who), shown, role)
+    for (const tree of [requestDetail(who, event, answer), explained(who, 'npm-a', answer)]) {
+      assert.equal(drafts(tree).length, shown ? 1 : 0, role)
+      assert.equal(/Add Rule/.test(text(tree)), shown, role)
+    }
+  }
+})
+
+test('a request offers Add Rule for the version it names, and metadata for the selected version', () => {
+  const target = { ecosystem: 'npm', repository: 'npm-a', package: 'demo' }
+  assert.deepEqual(drafts(requestDetail(policyAdmin, event)), [{ ...target, version: '1' }])
+  const filtered: AuditEvent = { kind: 'metadata_filtered', id: '2', at: 'now', repository: 'npm-a', package: pkg,
+    detail: { withheld: 2, passed_through: 1, groups: [{ facts, versions: ['1', '2'] }, { facts: { ...facts, enforced: false }, versions: ['3'] }] } }
+  for (const [i, version] of ['1', '2', '3'].entries()) {
+    assert.deepEqual(drafts(requestDetail(policyAdmin, filtered, answer, i)), [{ ...target, version }])
+    assert.deepEqual(drafts(requestRule(policyAdmin, filtered, i)[0]!), [{ ...target, version }])
+  }
+  const { package: _, ...unnamed } = event
+  assert.deepEqual(drafts(requestDetail(policyAdmin, unnamed)), [])
+})
+
+test('Add Rule names an image by its manifest digest, and never by a tag or a layer', () => {
+  const digest = 'sha256:' + 'a'.repeat(64)
+  const other = 'sha256:' + 'b'.repeat(64)
+  const image = { name: 'library/alpine', ecosystem: 'oci' }
+  const target = { ecosystem: 'oci', repository: 'images', package: 'library/alpine' }
+  const pull = { ...event, repository: 'images', package: image }
+  for (const [change, want] of [
+    [{ version: digest, detail: { reference: 'latest', digest } }, { ...target, version: digest }],
+    [{ version: digest, detail: { digest: other } }, { ...target, version: digest }],
+    [{ version: 'latest', detail: { digest } }, { ...target, version: digest }],
+    [{ version: '', detail: { digest } }, { ...target, version: digest }],
+    [{ version: 'latest', detail: {} }, target],
+    [{ version: digest, kind: 'blob_denied' }, target],
+  ] as const) assert.deepEqual(drafts(requestDetail(policyAdmin, { ...pull, ...change })), [want])
+  const chart = { ...event, package: { name: 'cart', ecosystem: 'helm' }, version: '1.2.3', detail: { digest } }
+  assert.equal(drafts(requestDetail(policyAdmin, chart))[0]!.version, '1.2.3')
+
+  const decision = answer.decisions[0]!
+  assert.deepEqual(drafts(explained(policyAdmin, 'images', { ...answer, package: image, decisions: [
+    { ...decision, version: digest }, { ...decision, version: 'latest', digest: other }] })),
+    [{ ...target, version: digest }, { ...target, version: other }])
 })

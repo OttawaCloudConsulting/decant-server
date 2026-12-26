@@ -23,6 +23,11 @@
 .policy legend { padding: 0 .3rem; font-weight: 700 }
 .policy fieldset.panel legend { font-size: 1.05rem; padding: 0 .4rem; margin-left: -.4rem }
 .policy fieldset[disabled] { background: var(--canvas) }
+.policy #rule-form [aria-invalid] { border-color: var(--warn) }
+.policy #rule-form { scroll-margin-top: 2rem }
+.policy #rule-form:focus { outline: none }
+.policy #proposal:has(> #rule-form:focus-visible) { outline: 3px solid var(--accent) }
+.policy #draft-hint:empty { display: none }
 .policy .check { display: flex; align-items: center; gap: .55rem; font-weight: 550 }
 .policy input[type=checkbox] { width: auto; padding: 0 }
 .policy .effects { border: 1px solid var(--line); border-radius: .8rem }

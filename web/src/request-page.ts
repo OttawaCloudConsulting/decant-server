@@ -3,8 +3,9 @@
 import { api, ApiError, type Account, type Health } from './api.ts'
 import { explainPath, type AuditEvent, type AuditPage, type Explanation, type Repositories } from './decisions.ts'
 import { duration, mine, type Exception } from './exceptions.ts'
-import { chartRefusal, requiresPull, explained, notFound, packageForm, recordedVersions, refusalList, requestDetail } from './requests.ts'
+import { chartRefusal, requiresPull, explained, notFound, packageForm, recordedVersions, refusalList, requestDetail, requestRule } from './requests.ts'
 import { render } from './render.ts'
+import { bindAddRule } from './rule-draft.ts'
 import { banner } from './shell.ts'
 import { h, type El } from './tree.ts'
 
@@ -99,6 +100,7 @@ export async function requests(page: Page) {
   document.getElementById('content')!.addEventListener('submit', e => {
     if (e.target instanceof HTMLFormElement) void submit(e.target).catch(fail)
   }, { signal })
+  bindAddRule(document.getElementById('content')!, page)
 
   const id = location.pathname.slice('/requests/'.length)
   if (!id) return
@@ -134,7 +136,13 @@ export async function requests(page: Page) {
     if (pending !== lookup || signal.aborted) return
     draw(detail, requestDetail(me, recorded, answer, index, disabled))
     const select = detail.querySelector<HTMLSelectElement>('#version')
-    if (select) select.onchange = () => void inspect(Number(select.value)).catch(fail)
+    if (select) select.onchange = () => {
+      const selected = Number(select.value)
+      // The new decision takes a moment to load. Add Rule must not name the old version until then.
+      const [rule] = requestRule(me, recorded, selected)
+      if (rule) detail.querySelector('[data-add-rule]')?.replaceWith(render(document, rule))
+      void inspect(selected).catch(fail)
+    }
   }
   await inspect(0)
 }

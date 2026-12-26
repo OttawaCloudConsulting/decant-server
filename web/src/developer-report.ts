@@ -4,6 +4,7 @@ import { api, ApiError } from './api.ts'
 import { retentionNotice } from './audit-trail.ts'
 import { ecosystemNames, osvLink, scanStatus, type Decision, type PackageRef, type Repositories } from './decisions.ts'
 import { fixes, matchingRows, pulledControls, pulledHeadings, severityOrder, type Filter } from './pulled-filters.ts'
+import { addRuleButton, packageDraft } from './rule-draft.ts'
 import { h, type Child, type El } from './tree.ts'
 
 export const pageSize = 100
@@ -16,10 +17,11 @@ export interface Row {
 }
 export interface Report {
   imageScanningDisabled?: boolean
+  addRule?: boolean
   account: string; since?: string; pruned_before?: string; severities: Record<string, number>
   versions: Row[]; skipped: { entry: string; reason: string }[]; skipped_omitted?: number
 }
-export interface Visible { rows: Row[]; matches: number; page: number; pages: number; imageScanningDisabled?: boolean }
+export interface Visible { rows: Row[]; matches: number; page: number; pages: number; imageScanningDisabled?: boolean; addRule?: boolean }
 export type Kind = 'pulled' | 'check'
 
 type Finding = Decision['findings'][number]
@@ -52,7 +54,7 @@ export function visible(report: Report, filter: Filter): Visible {
   const pages = Math.max(1, Math.ceil(matching.length / pageSize))
   const page = Math.min(Math.max(0, filter.page), pages - 1)
   return { rows: matching.slice(page * pageSize, (page + 1) * pageSize), matches: matching.length, page, pages,
-    imageScanningDisabled: report.imageScanningDisabled ?? false }
+    imageScanningDisabled: report.imageScanningDisabled ?? false, addRule: report.addRule ?? false }
 }
 
 export function summary(v: Visible, total: number): El {
@@ -71,7 +73,7 @@ function finding(f: Finding): El {
     ...(f.summary ? [h('span', { class: 'summary' }, f.summary)] : []))
 }
 
-function row(kind: Kind, r: Row, imageScanningDisabled?: boolean): El {
+function row(kind: Kind, r: Row, { imageScanningDisabled, addRule }: Visible): El {
   const d = r.decision
   const fixed = fixes(r)
   return h('tr', {},
@@ -87,11 +89,12 @@ function row(kind: Kind, r: Row, imageScanningDisabled?: boolean): El {
     ...(kind === 'pulled'
       ? [h('td', {}, day(r.last_served_at), ...(r.first_at ? [h('small', {}, 'first ', day(r.first_at))] : [])),
         h('td', { class: 'number' }, count(r.served ?? 0))]
-      : [h('td', {}, (r.entries ?? []).join(', '))]))
+      : [h('td', {}, (r.entries ?? []).join(', '))]),
+    ...(addRule ? [h('td', {}, addRuleButton(packageDraft(r.repository, r.package, r.version, d.digest)))] : []))
 }
 
 export function tableBody(kind: Kind, v: Visible): El {
-  return h('tbody', {}, ...v.rows.map(r => row(kind, r, v.imageScanningDisabled)))
+  return h('tbody', {}, ...v.rows.map(r => row(kind, r, v)))
 }
 
 export function pager(v: Visible): El {
@@ -106,6 +109,7 @@ export function pager(v: Visible): El {
 export function rowsView(kind: Kind, v: Visible, filter: Filter = { query: '', severities: [], page: 0 }): El {
   const heads = kind === 'pulled' ? pulledHeadings(filter)
     : ['Package', 'Version', 'Severity', 'Decision', 'Findings', 'Fixed in', 'Lockfile entries'].map(t => h('th', { scope: 'col' }, t))
+  if (v.addRule) heads.push(h('th', { scope: 'col' }, 'Rule'))
   return h('div', { class: 'stack' },
     ...(v.rows.length || kind === 'pulled' ? [h('div', { class: 'table-scroll', role: 'region', 'aria-label': 'Versions', tabindex: '0' },
       h('table', {}, h('thead', {}, h('tr', {}, ...heads)), tableBody(kind, v)))] : []),
