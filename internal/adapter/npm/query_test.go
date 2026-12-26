@@ -76,7 +76,7 @@ func TestRenderAdvisoryQuery(t *testing.T) {
 	}
 	var got map[string][]map[string]string
 	want := map[string][]map[string]string{"@org/pkg": {
-		{"id": "A", "name": "@org/pkg", "title": "one", "url": "https://example.org/A", "severity": "moderate", "vulnerable_versions": "1.0.0 || 1.0.3", "source": "Example DB via OSV, CC-BY-4.0"},
+		{"id": "A", "name": "@org/pkg", "title": "one (source: Example DB via OSV, CC-BY-4.0)", "url": "https://example.org/A", "severity": "moderate", "vulnerable_versions": "1.0.0 || 1.0.3", "source": "Example DB via OSV, CC-BY-4.0"},
 		{"id": "B", "name": "@org/pkg", "title": "B", "url": "https://osv.dev/vulnerability/B", "severity": "low", "vulnerable_versions": "1.0.0"},
 	}}
 	if err := json.Unmarshal(resp.Body, &got); err != nil || !reflect.DeepEqual(got, want) {

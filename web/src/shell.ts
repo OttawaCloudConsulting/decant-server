@@ -64,6 +64,9 @@ function references(): El {
 
 const userGuide = 'https://ottawacloudconsulting.github.io/decant-docs/desktop-guide/'
 
+// Advisory credits name their licences; most are CC BY 4.0, which asks for a link to it.
+const notices = 'https://github.com/OttawaCloudConsulting/decant-server/blob/main/THIRD_PARTY_NOTICES.md'
+
 // AGPL-3.0 section 0 "Appropriate Legal Notices": copyright, no warranty, where to read the
 // licence, and (section 13) where to get the source. The signed-out page carries the same
 // links, but signed-in users and the desktop app, which never signs out, see only this.
@@ -73,7 +76,9 @@ function legalNotice(desktop: boolean): El {
     h('small', {}, 'Copyright (C) 2026 Ottawa Cloud Consulting Inc. Free software under the GNU AGPL 3.0 or later, with no warranty.'),
     h('small', {}, ...(desktop ? [link(userGuide, 'User guide'), ' · '] : []),
       link('https://github.com/OttawaCloudConsulting/decant-server', 'Source code'), ' · ',
-      link('https://www.gnu.org/licenses/agpl-3.0.html', 'Licence')))
+      link('https://www.gnu.org/licenses/agpl-3.0.html', 'Licence'), ' · ',
+      link(notices, 'Third-party notices'), ' · ',
+      link('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0 licence')))
 }
 
 export function signedOut(options: Options, health: Health | null, next: string, error: string | null, dark: boolean): El {
