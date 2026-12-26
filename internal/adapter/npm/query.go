@@ -94,6 +94,16 @@ var npmSeverity = map[core.Severity]string{
 	core.SeverityHigh: "high", core.SeverityCritical: "critical",
 }
 
+// title carries the advisory's credit, because npm audit's text report shows the
+// title and URL but not the source field.
+func title(f core.Finding) string {
+	t := cmp.Or(f.Summary, f.ID)
+	if f.Source != "" {
+		t += " (source: " + f.Source + ")"
+	}
+	return t
+}
+
 // RenderAdvisoryQuery reports the same findings as the packument warning. Use
 // the exact warned versions for each ID: an advisory's original range can also
 // include versions this consumer has an exception for.
@@ -110,7 +120,7 @@ func (Adapter) RenderAdvisoryQuery(results []core.PackageDecisions) (core.Respon
 				a := byID[f.ID]
 				if a == nil {
 					a = &advisory{
-						ID: f.ID, Name: name, Title: cmp.Or(f.Summary, f.ID),
+						ID: f.ID, Name: name, Title: title(f),
 						URL:      cmp.Or(f.URL, "https://osv.dev/vulnerability/"+url.PathEscape(f.ID)),
 						Severity: npmSeverity[f.Severity], Source: f.Source,
 					}

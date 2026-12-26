@@ -269,12 +269,13 @@ func TestReport(t *testing.T) {
 		{"VulnerabilityID":"CVE-2","DataSource":{"ID":"alpine","Name":"Alpine Secdb","URL":"https://secdb.alpinelinux.org/"}},
 		{"VulnerabilityID":"CVE-3","DataSource":{"ID":"redhat-oval","Name":"Red Hat OVAL v2","URL":"https://www.redhat.com/security/data/oval/v2/"}},
 		{"VulnerabilityID":"CVE-4","DataSource":{"ID":"new-feed","Name":"New Feed","URL":"https://feed.example/"}},
-		{"VulnerabilityID":"CVE-5"}]}]}`
+		{"VulnerabilityID":"CVE-5","PrimaryURL":"https://avd.aquasec.com/nvd/cve-5"}]}]}`
 	fs, err = parseReport([]byte(sources), "cfg")
 	check(t, err)
-	var got []string
+	var got, links []string
 	for _, f := range fs {
 		got = append(got, f.Source)
+		links = append(links, f.URL)
 	}
 	if want := []string{
 		"Alpine Secdb (https://secdb.alpinelinux.org/) via Trivy, CC-BY-SA-4.0, shown as a modified excerpt",
@@ -283,6 +284,10 @@ func TestReport(t *testing.T) {
 		"Unrecorded source via Trivy, licence unknown, shown as a modified excerpt",
 	}; !slices.Equal(got, want) {
 		t.Errorf("credits\n%q\nwant\n%q", got, want)
+	}
+	// Red Hat findings link to Red Hat's own record, as its terms require.
+	if want := []string{"", "https://access.redhat.com/security/cve/CVE-3", "", "https://avd.aquasec.com/nvd/cve-5"}; !slices.Equal(links, want) {
+		t.Errorf("links\n%q\nwant\n%q", links, want)
 	}
 	if _, err := parseReport([]byte(report), "different"); err == nil {
 		t.Fatal("accepted report for a different image")

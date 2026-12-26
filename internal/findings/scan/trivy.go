@@ -123,7 +123,7 @@ func parseReport(data []byte, config string) ([]core.Finding, error) {
 			}
 			f := core.Finding{
 				ID: v.VulnerabilityID, Class: core.Vulnerability, Severity: severity(v.Severity),
-				URL: v.PrimaryURL, Summary: v.Title, Source: findings.TrivyCredit(v.DataSource.ID, v.DataSource.Name, v.DataSource.URL),
+				URL: link(v), Summary: v.Title, Source: findings.TrivyCredit(v.DataSource.ID, v.DataSource.Name, v.DataSource.URL),
 			}
 			for _, fixed := range strings.Split(v.FixedVersion, ",") {
 				if version := strings.TrimSpace(fixed); version != "" {
@@ -134,6 +134,15 @@ func parseReport(data []byte, config string) ([]core.Finding, error) {
 		}
 	}
 	return out, nil
+}
+
+// link is where a finding points. Trivy's PrimaryURL is usually its own page on
+// avd.aquasec.com, but Red Hat's CC-BY-4.0 terms ask for a link to the original record.
+func link(v vulnerability) string {
+	if v.DataSource.ID == "redhat-oval" && strings.HasPrefix(v.VulnerabilityID, "CVE-") {
+		return "https://access.redhat.com/security/cve/" + v.VulnerabilityID
+	}
+	return v.PrimaryURL
 }
 
 func severity(s string) core.Severity {

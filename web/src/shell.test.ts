@@ -184,7 +184,7 @@ test('desktop shell gives local administration without account controls', () => 
   assert.ok(elements(tree).some(e => 'data-theme-toggle' in e.attrs && e.attrs['aria-pressed'] === 'true'))
 })
 
-test('signed-in and desktop shells show the copyright, no-warranty notice, source and licence', () => {
+test('signed-in and desktop shells show the copyright, no-warranty notice, source, licence and advisory credits', () => {
   const base = { roles: [], groups: [], permissions: ['signed_in'] }
   for (const me of [{ ...base, name: 'dev' }, { ...base, name: 'desktop', desktop: true }] as Account[]) {
     const legal = elements(shell(me, '/', false, h('p'))).find(e => e.attrs.class === 'legal')
@@ -196,6 +196,8 @@ test('signed-in and desktop shells show the copyright, no-warranty notice, sourc
       ...(me.desktop ? { 'User guide': 'https://ottawacloudconsulting.github.io/decant-docs/desktop-guide/' } : {}),
       'Source code': 'https://github.com/OttawaCloudConsulting/decant-server',
       'Licence': 'https://www.gnu.org/licenses/agpl-3.0.html',
+      'Third-party notices': 'https://github.com/OttawaCloudConsulting/decant-server/blob/main/THIRD_PARTY_NOTICES.md',
+      'CC BY 4.0 licence': 'https://creativecommons.org/licenses/by/4.0/',
     })
   }
 })
