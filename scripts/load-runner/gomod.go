@@ -308,10 +308,14 @@ func runGoDecantRound(ctx context.Context, project, decantBin, edition, osvMirro
 	}
 	if duringLoad {
 		// Re-check feed state immediately before starting the timed client so a run that
-		// starts after OSV loading already completed is never reported as concurrent.
-		if st, ok := pollFeed(); ok {
-			feedState = st
+		// starts after OSV loading already completed (or whose feed state could not be
+		// confirmed) is never reported as concurrent.
+		st, ok := pollFeed()
+		if !ok || st == "" {
+			stopProc()
+			return 0, 0, "", fmt.Errorf("failed to confirm pre-client OSV feed state\n%s", logBuf.String())
 		}
+		feedState = st
 		if feedState == "complete" {
 			stopProc()
 			return 0, 0, feedState, fmt.Errorf("OSV feed already completed before timed client started (state=%q)", feedState)
