@@ -3,9 +3,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/OttawaCloudConsulting/decant-server/internal/identity"
 	"github.com/OttawaCloudConsulting/decant-server/internal/identity/oidctest"
+	"github.com/OttawaCloudConsulting/decant-server/internal/store"
 )
 
 const publicURL = "https://decant.example"
@@ -131,6 +134,45 @@ func TestProviderSignInRoutes(t *testing.T) {
 	for reason, want := range map[string]int{"unknown_state": 1, "exchange_failed": 1} {
 		if n := f.count(`SELECT count(*) FROM audit_event WHERE kind = 'sign_in_failed' AND detail ->> 'reason' = '` + reason + `'`); n != want {
 			t.Errorf("%d sign_in_failed events with the reason %s, want %d", n, reason, want)
+		}
+	}
+}
+
+// TestProviderCallbackLogsInternalError: a callback that fails inside decant redirects as
+// internal_error and logs why, without the code or state from its URL. A refused one, which
+// sign_in_failed covers, logs nothing.
+func TestProviderCallbackLogsInternalError(t *testing.T) {
+	f, dex := newProviderFixture(t)
+	f.ids.RunDiscovery(context.Background())
+	callback, mine := f.startSignIn(dex, "dex1", map[string]any{"sub": "sub-1", "preferred_username": "alice"})
+	var logs bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	f.browser(callback)
+	if logs.Len() != 0 {
+		t.Errorf("a refused callback logged %q, want nothing", logs.String())
+	}
+	if err := f.db.Write(context.Background(), func(tx store.Tx) error {
+		_, err := tx.Exec(`DROP TABLE identity_provider_link`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.browser(callback, mine).Header.Get("Location"); got != publicURL+"/sign-in?error=internal_error" {
+		t.Errorf("the callback redirects to %q, want internal_error", got)
+	}
+	got := logs.String()
+	if !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "provider=dex1") || !strings.Contains(got, "identity_provider_link") {
+		t.Errorf("logged %q, want an error that names dex1 and the cause", got)
+	}
+	u, err := url.Parse(callback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"code", "state"} {
+		if v := u.Query().Get(k); v == "" || strings.Contains(got, v) {
+			t.Errorf("the callback's %s %q is empty or in the log %q", k, v, got)
 		}
 	}
 }
