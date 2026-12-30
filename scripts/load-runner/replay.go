@@ -27,8 +27,20 @@ type Manifest struct {
 	RecordedAt     time.Time       `json:"recorded_at"`
 	UpstreamURL    string          `json:"upstream_url"`
 	RedirectPrefix string          `json:"redirect_prefix,omitempty"`
+	OSVSnapshot    *OSVSnapshot    `json:"osv_snapshot,omitempty"`
 	Files          []RecordedFile  `json:"files"`
 	Artifacts      []ExpectedAsset `json:"artifacts"`
+}
+
+// OSVSnapshot records the date and size of a locally recorded OSV ecosystem export.
+type OSVSnapshot struct {
+	Ecosystem       string `json:"ecosystem"`
+	AllZipFile      string `json:"all_zip_file"`
+	AllZipSize      int64  `json:"all_zip_size"`
+	AllZipModified  string `json:"all_zip_last_modified,omitempty"`
+	CSVFile         string `json:"csv_file"`
+	CSVSize         int64  `json:"csv_size"`
+	CSVLastModified string `json:"csv_last_modified,omitempty"`
 }
 
 // RecordedFile is one recorded HTTP response path on the upstream or redirect storage server.
@@ -44,11 +56,13 @@ type RecordedFile struct {
 
 // ExpectedAsset is one package artifact that must arrive in the client cache with exact bytes.
 type ExpectedAsset struct {
-	Module  string `json:"module"`
-	Version string `json:"version"`
-	Path    string `json:"path"`
-	Size    int64  `json:"size"`
-	SHA256  string `json:"sha256"`
+	Module   string `json:"module"`
+	Version  string `json:"version"`
+	Platform string `json:"platform,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256"`
 }
 
 // ReplayCluster serves recorded upstream responses and redirect targets locally with zero
@@ -110,6 +124,12 @@ func StartReplay(dir string) (*ReplayCluster, error) {
 		}
 		if f.ContentType != "" {
 			w.Header().Set("Content-Type", f.ContentType)
+		}
+		if f.SHA256 != "" {
+			if raw, err := hex.DecodeString(f.SHA256); err == nil && len(raw) == sha256.Size {
+				w.Header().Set("ETag", `"`+f.SHA256[:32]+`"`)
+				w.Header().Set("Repr-Digest", "sha-256=:"+base64Std(raw)+":")
+			}
 		}
 		http.ServeFile(w, r, filepath.Join(dir, f.LocalFile))
 	}))
@@ -249,8 +269,16 @@ func (rp *RecordingProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
+	if rd := resp.Header.Get("Repr-Digest"); rd != "" {
+		w.Header().Set("Repr-Digest", rd)
+	}
+	if et := resp.Header.Get("ETag"); et != "" {
+		w.Header().Set("ETag", et)
+	}
 	w.WriteHeader(resp.StatusCode)
-	w.Write(body)
+	if r.Method != http.MethodHead {
+		w.Write(body)
+	}
 }
 
 func (rp *RecordingProxy) saveFile(f RecordedFile) {
@@ -272,6 +300,10 @@ func (rp *RecordingProxy) saveFile(f RecordedFile) {
 }
 
 func (rp *RecordingProxy) WriteManifest(ecosystem string) (Manifest, error) {
+	return rp.WriteManifestWithOSV(ecosystem, nil)
+}
+
+func (rp *RecordingProxy) WriteManifestWithOSV(ecosystem string, snap *OSVSnapshot) (Manifest, error) {
 	rp.mu.Lock()
 	defer rp.mu.Unlock()
 	m := Manifest{
@@ -279,6 +311,7 @@ func (rp *RecordingProxy) WriteManifest(ecosystem string) (Manifest, error) {
 		RecordedAt:     time.Now().UTC(),
 		UpstreamURL:    rp.upstreamURL,
 		RedirectPrefix: rp.redirectPrefix,
+		OSVSnapshot:    snap,
 		Files:          make([]RecordedFile, 0, len(rp.files)),
 		Artifacts:      make([]ExpectedAsset, 0, len(rp.artifacts)),
 	}

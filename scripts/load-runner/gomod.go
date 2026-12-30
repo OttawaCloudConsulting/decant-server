@@ -28,14 +28,37 @@ import (
 
 func runRecord(ctx context.Context, args []string) error {
 	fs := newFlagSet("record")
-	eco := fs.String("ecosystem", "go", "ecosystem to record (go)")
-	project := fs.String("project", "scripts/slice-e2e/lockfiles/go-load", "project directory with go.mod and go.sum")
-	outDir := fs.String("out", "data/go-load-recording", "output directory for recorded upstream")
-	upstream := fs.String("upstream", "https://proxy.golang.org", "upstream registry URL")
+	eco := fs.String("ecosystem", "go", "ecosystem to record (go, rubygems)")
+	project := fs.String("project", "", "project directory (default: scripts/slice-e2e/lockfiles/go-load or ruby-load)")
+	outDir := fs.String("out", "", "output directory for recorded upstream")
+	upstream := fs.String("upstream", "", "upstream registry URL")
+	osvBase := fs.String("osv-base", "https://osv-vulnerabilities.storage.googleapis.com", "OSV bucket URL for -record-osv")
+	recordOSV := fs.Bool("record-osv", true, "also download OSV snapshot for rubygems")
 	_ = fs.Parse(args)
 
+	if *eco == "rubygems" {
+		if *project == "" {
+			*project = "scripts/slice-e2e/lockfiles/ruby-load"
+		}
+		if *outDir == "" {
+			*outDir = "data/ruby-load-recording"
+		}
+		if *upstream == "" {
+			*upstream = "https://rubygems.org"
+		}
+		return runRecordRubyGems(ctx, *project, *outDir, *upstream, *osvBase, *recordOSV)
+	}
 	if *eco != "go" {
 		return fmt.Errorf("unsupported ecosystem %q", *eco)
+	}
+	if *project == "" {
+		*project = "scripts/slice-e2e/lockfiles/go-load"
+	}
+	if *outDir == "" {
+		*outDir = "data/go-load-recording"
+	}
+	if *upstream == "" {
+		*upstream = "https://proxy.golang.org"
 	}
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
 		return err
@@ -67,19 +90,35 @@ func runRecord(ctx context.Context, args []string) error {
 
 func runClient(ctx context.Context, args []string) error {
 	fs := newFlagSet("client")
-	eco := fs.String("ecosystem", "go", "ecosystem (go)")
-	project := fs.String("project", "scripts/slice-e2e/lockfiles/go-load", "project directory")
-	recording := fs.String("recording", "data/go-load-recording", "recorded upstream directory")
+	eco := fs.String("ecosystem", "go", "ecosystem (go, rubygems)")
+	project := fs.String("project", "", "project directory")
+	recording := fs.String("recording", "", "recorded upstream directory")
 	osvMirror := fs.String("osv-mirror", "", "URL of local OSV mirror (required for -side decant)")
 	decantBin := fs.String("decant-bin", "", "path to decant binary (server or desktoptest)")
 	edition := fs.String("edition", "server", "decant edition: server or desktop")
 	side := fs.String("side", "both", "direct, decant, or both")
 	rounds := fs.Int("rounds", 10, "number of independent rounds")
 	duringLoad := fs.Bool("during-osv-load", false, "start client concurrently with first OSV advisory load")
+	warmIndex := fs.Bool("warm-index", false, "informational Server run keeping only Bundler's compact-index cache between rounds (rubygems)")
 	_ = fs.Parse(args)
 
+	if *eco == "rubygems" {
+		if *project == "" {
+			*project = "scripts/slice-e2e/lockfiles/ruby-load"
+		}
+		if *recording == "" {
+			*recording = "data/ruby-load-recording"
+		}
+		return runClientRubyGems(ctx, *project, *recording, *osvMirror, *decantBin, *edition, *side, *rounds, *duringLoad, *warmIndex)
+	}
 	if *eco != "go" {
 		return fmt.Errorf("unsupported ecosystem %q", *eco)
+	}
+	if *project == "" {
+		*project = "scripts/slice-e2e/lockfiles/go-load"
+	}
+	if *recording == "" {
+		*recording = "data/go-load-recording"
 	}
 	rc, err := StartReplay(*recording)
 	if err != nil {
@@ -278,9 +317,9 @@ func runGoDecantRound(ctx context.Context, project, decantBin, edition, osvMirro
 	var feedState string
 	pollFeed := func() (string, bool) {
 		if edition == "desktop" {
-			return checkDesktopFeed(gatewayURL)
+			return checkDesktopFeed(gatewayURL, "go")
 		}
-		return checkServerFeed("http://" + apiAddr)
+		return checkServerFeed("http://"+apiAddr, "go")
 	}
 	pollInterval := 100 * time.Millisecond
 	if duringLoad {
@@ -583,7 +622,7 @@ func verifyAuditEventsSQLite(dbPath, repo string, artifacts []ExpectedAsset) err
 	return nil
 }
 
-func checkDesktopFeed(gatewayURL string) (string, bool) {
+func checkDesktopFeed(gatewayURL, eco string) (string, bool) {
 	resp, err := http.Post(gatewayURL+"/-/decant/v1/check", "application/json", strings.NewReader(`{"versions":[]}`))
 	if err != nil {
 		return "", false
@@ -598,10 +637,10 @@ func checkDesktopFeed(gatewayURL string) (string, bool) {
 	if json.NewDecoder(resp.Body).Decode(&out) != nil {
 		return "", false
 	}
-	return out.Feeds["go"], true
+	return out.Feeds[eco], true
 }
 
-func checkServerFeed(apiURL string) (string, bool) {
+func checkServerFeed(apiURL, eco string) (string, bool) {
 	resp, err := http.Get(apiURL + "/api/v1/health")
 	if err != nil {
 		return "", false
@@ -616,7 +655,7 @@ func checkServerFeed(apiURL string) (string, bool) {
 	if json.NewDecoder(resp.Body).Decode(&out) != nil {
 		return "", false
 	}
-	return out.Ecosystems["go"].State, true
+	return out.Ecosystems[eco].State, true
 }
 
 func enableServerAnonymous(apiURL string, env []string, repo string) error {
