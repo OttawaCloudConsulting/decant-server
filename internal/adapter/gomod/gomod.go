@@ -28,6 +28,11 @@ const (
 	variantZip    = "zip"
 )
 
+var (
+	headerTextPlainUTF8 = map[string][]string{"Content-Type": {"text/plain; charset=utf-8"}}
+	headerJSON          = map[string][]string{"Content-Type": {"application/json"}}
+)
+
 type Adapter struct{}
 
 var _ adapter.PassThroughRenderer = Adapter{}
@@ -51,7 +56,9 @@ func (Adapter) Parse(in core.Inbound) (adapter.Request, error) {
 	if trimmed == "" || strings.HasPrefix(trimmed, "sumdb/") || trimmed == "sumdb" {
 		return adapter.Request{}, fmt.Errorf("%w: path %q", ErrNotSupported, in.Path)
 	}
-	segs, err := unescapeSegments(trimmed)
+
+	var segBuf [8]string
+	segs, hadPct, err := unescapeSegments(trimmed, segBuf[:0])
 	if err != nil {
 		return adapter.Request{}, err
 	}
@@ -60,12 +67,16 @@ func (Adapter) Parse(in core.Inbound) (adapter.Request, error) {
 	var kind adapter.Kind
 	var variant string
 	var rawVer string
+	var modEnd int
 
 	switch {
 	case len(segs) >= 2 && segs[len(segs)-1] == "@latest":
 		rawModSegs = segs[:len(segs)-1]
 		kind = adapter.Metadata
 		variant = variantLatest
+		if !hadPct {
+			modEnd = len(trimmed) - len("/@latest")
+		}
 	case len(segs) >= 3 && segs[len(segs)-2] == "@v":
 		rawModSegs = segs[:len(segs)-2]
 		leaf := segs[len(segs)-1]
@@ -73,18 +84,30 @@ func (Adapter) Parse(in core.Inbound) (adapter.Request, error) {
 		case leaf == "list":
 			kind = adapter.Metadata
 			variant = variantList
+			if !hadPct {
+				modEnd = len(trimmed) - len("/@v/list")
+			}
 		case strings.HasSuffix(leaf, ".info"):
-			rawVer = strings.TrimSuffix(leaf, ".info")
+			rawVer = leaf[:len(leaf)-len(".info")]
 			kind = adapter.PassThrough
 			variant = variantInfo
+			if !hadPct {
+				modEnd = len(trimmed) - len("/@v/") - len(leaf)
+			}
 		case strings.HasSuffix(leaf, ".mod"):
-			rawVer = strings.TrimSuffix(leaf, ".mod")
+			rawVer = leaf[:len(leaf)-len(".mod")]
 			kind = adapter.PassThrough
 			variant = variantMod
+			if !hadPct {
+				modEnd = len(trimmed) - len("/@v/") - len(leaf)
+			}
 		case strings.HasSuffix(leaf, ".zip"):
-			rawVer = strings.TrimSuffix(leaf, ".zip")
+			rawVer = leaf[:len(leaf)-len(".zip")]
 			kind = adapter.Artifact
 			variant = variantZip
+			if !hadPct {
+				modEnd = len(trimmed) - len("/@v/") - len(leaf)
+			}
 		default:
 			return adapter.Request{}, fmt.Errorf("%w: path %q", ErrNotSupported, in.Path)
 		}
@@ -92,7 +115,11 @@ func (Adapter) Parse(in core.Inbound) (adapter.Request, error) {
 		return adapter.Request{}, fmt.Errorf("%w: path %q", ErrNotSupported, in.Path)
 	}
 
-	realMod, escapedMod, err := parseModulePath(rawModSegs)
+	var origMod string
+	if !hadPct && modEnd > 0 {
+		origMod = trimmed[:modEnd]
+	}
+	realMod, escapedMod, err := parseModulePath(rawModSegs, origMod)
 	if err != nil {
 		return adapter.Request{}, err
 	}
@@ -106,9 +133,17 @@ func (Adapter) Parse(in core.Inbound) (adapter.Request, error) {
 
 	switch variant {
 	case variantList:
-		req.Upstream = core.UpstreamRef{Path: escapedMod + "/@v/list"}
+		if !hadPct {
+			req.Upstream = core.UpstreamRef{Path: trimmed}
+		} else {
+			req.Upstream = core.UpstreamRef{Path: escapedMod + "/@v/list"}
+		}
 	case variantLatest:
-		req.Upstream = core.UpstreamRef{Path: escapedMod + "/@latest"}
+		if !hadPct {
+			req.Upstream = core.UpstreamRef{Path: trimmed}
+		} else {
+			req.Upstream = core.UpstreamRef{Path: escapedMod + "/@latest"}
+		}
 	case variantInfo, variantMod, variantZip:
 		realVer, escapedVer, err := parseVersionLeaf(rawVer)
 		if err != nil {
@@ -116,11 +151,23 @@ func (Adapter) Parse(in core.Inbound) (adapter.Request, error) {
 		}
 		switch variant {
 		case variantInfo:
-			req.Upstream = core.UpstreamRef{Path: escapedMod + "/@v/" + escapedVer + ".info"}
+			if !hadPct && escapedVer == rawVer {
+				req.Upstream = core.UpstreamRef{Path: trimmed}
+			} else {
+				req.Upstream = core.UpstreamRef{Path: escapedMod + "/@v/" + escapedVer + ".info"}
+			}
 		case variantMod:
-			req.Upstream = core.UpstreamRef{Path: escapedMod + "/@v/" + escapedVer + ".mod"}
+			if !hadPct && escapedVer == rawVer {
+				req.Upstream = core.UpstreamRef{Path: trimmed}
+			} else {
+				req.Upstream = core.UpstreamRef{Path: escapedMod + "/@v/" + escapedVer + ".mod"}
+			}
 		case variantZip:
-			req.Artifact = core.ArtifactKey(realMod + "/@v/" + realVer + ".zip")
+			if realMod == escapedMod && realVer == rawVer && !hadPct {
+				req.Artifact = core.ArtifactKey(trimmed)
+			} else {
+				req.Artifact = core.ArtifactKey(realMod + "/@v/" + realVer + ".zip")
+			}
 			req.Upstream = core.UpstreamRef{Path: escapedMod + "/@v/" + escapedVer + ".info"}
 		}
 	}
@@ -136,9 +183,18 @@ func (Adapter) RenderPassThrough(req adapter.Request, _ *url.URL, doc adapter.Ra
 	if vs := headerValues(doc.Header, "Content-Type"); len(vs) > 0 && vs[0] != "" {
 		ct = vs[0]
 	}
+	var h map[string][]string
+	switch ct {
+	case "application/json":
+		h = headerJSON
+	case "text/plain; charset=utf-8":
+		h = headerTextPlainUTF8
+	default:
+		h = map[string][]string{"Content-Type": {ct}}
+	}
 	return core.Response{
 		Status: 200,
-		Header: map[string][]string{"Content-Type": {ct}},
+		Header: h,
 		Body:   doc.Body,
 	}, nil
 }
@@ -167,25 +223,67 @@ func text(status int, msg string, header map[string][]string) core.Response {
 	return core.Response{Status: status, Header: h, Body: []byte(msg + "\n")}
 }
 
-func unescapeSegments(p string) ([]string, error) {
-	rawSegs := strings.Split(p, "/")
-	out := make([]string, len(rawSegs))
-	for i, raw := range rawSegs {
-		s, err := url.PathUnescape(raw)
-		if err != nil || s == "" || s == "." || s == ".." || strings.Contains(s, "/") {
-			return nil, fmt.Errorf("%w: path %q", ErrNotSupported, p)
+func unescapeSegments(p string, dst []string) (out []string, hadPct bool, err error) {
+	out = dst
+	rem := p
+	for {
+		var raw string
+		i := strings.IndexByte(rem, '/')
+		if i >= 0 {
+			raw, rem = rem[:i], rem[i+1:]
+		} else {
+			raw, rem = rem, ""
 		}
-		out[i] = s
+		s := raw
+		if strings.IndexByte(raw, '%') >= 0 {
+			hadPct = true
+			s, err = url.PathUnescape(raw)
+			if err != nil {
+				return nil, hadPct, fmt.Errorf("%w: path %q", ErrNotSupported, p)
+			}
+			if strings.IndexByte(s, '/') >= 0 {
+				return nil, hadPct, fmt.Errorf("%w: path %q", ErrNotSupported, p)
+			}
+		}
+		if s == "" || s == "." || s == ".." {
+			return nil, hadPct, fmt.Errorf("%w: path %q", ErrNotSupported, p)
+		}
+		out = append(out, s)
+		if i < 0 {
+			return out, hadPct, nil
+		}
 	}
-	return out, nil
 }
 
-func parseModulePath(segs []string) (realPath, escapedPath string, err error) {
+func parseModulePath(segs []string, origMod string) (realPath, escapedPath string, err error) {
 	if len(segs) == 0 {
 		return "", "", fmt.Errorf("%w: empty module path", ErrNotSupported)
 	}
-	realParts := make([]string, len(segs))
-	escParts := make([]string, len(segs))
+	hasBang := false
+	for _, seg := range segs {
+		for i := range len(seg) {
+			c := seg[i]
+			if 'A' <= c && c <= 'Z' {
+				return "", "", fmt.Errorf("%w: unescaped upper-case letter in %q", ErrNotSupported, seg)
+			}
+			if c == '!' {
+				hasBang = true
+			}
+		}
+	}
+	if !hasBang {
+		for _, seg := range segs {
+			if !validModuleSegment(seg) {
+				return "", "", fmt.Errorf("%w: invalid module segment %q", ErrNotSupported, seg)
+			}
+		}
+		if origMod != "" {
+			return origMod, origMod, nil
+		}
+		joined := strings.Join(segs, "/")
+		return joined, joined, nil
+	}
+	var realB, escB strings.Builder
 	for i, seg := range segs {
 		dec, err := UnescapeBang(seg)
 		if err != nil {
@@ -194,10 +292,21 @@ func parseModulePath(segs []string) (realPath, escapedPath string, err error) {
 		if !validModuleSegment(dec) {
 			return "", "", fmt.Errorf("%w: invalid module segment %q", ErrNotSupported, seg)
 		}
-		realParts[i] = dec
-		escParts[i] = EscapeBang(dec)
+		if i > 0 {
+			realB.WriteByte('/')
+			if origMod == "" {
+				escB.WriteByte('/')
+			}
+		}
+		realB.WriteString(dec)
+		if origMod == "" {
+			escB.WriteString(EscapeBang(dec))
+		}
 	}
-	return strings.Join(realParts, "/"), strings.Join(escParts, "/"), nil
+	if origMod != "" {
+		return realB.String(), origMod, nil
+	}
+	return realB.String(), escB.String(), nil
 }
 
 func validModuleSegment(seg string) bool {
@@ -224,6 +333,9 @@ func parseVersionLeaf(raw string) (realVer, escapedVer string, err error) {
 	}
 	if !validVersionChars(dec) {
 		return "", "", fmt.Errorf("%w: invalid version %q", ErrNotSupported, raw)
+	}
+	if dec == raw {
+		return dec, dec, nil
 	}
 	return dec, EscapeBang(dec), nil
 }
@@ -310,22 +422,45 @@ func credential(h map[string][]string) core.PresentedCredential {
 	if secret == "" {
 		return none
 	}
-	switch strings.ToLower(scheme) {
-	case "bearer":
+	switch {
+	case strings.EqualFold(scheme, "bearer"):
 		return core.PresentedCredential{Scheme: "bearer", Secret: secret}
-	case "basic":
-		userPass, err := base64.StdEncoding.DecodeString(secret)
-		if err != nil {
-			return none
+	case strings.EqualFold(scheme, "basic"):
+		var stackBuf [256]byte
+		var userPass []byte
+		if base64.StdEncoding.DecodedLen(len(secret)) <= len(stackBuf) {
+			n, err := base64.StdEncoding.Decode(stackBuf[:], []byte(secret))
+			if err != nil {
+				return none
+			}
+			userPass = stackBuf[:n]
+		} else {
+			var err error
+			userPass, err = base64.StdEncoding.DecodeString(secret)
+			if err != nil {
+				return none
+			}
 		}
-		if _, password, _ := strings.Cut(string(userPass), ":"); password != "" {
-			return core.PresentedCredential{Scheme: "basic", Secret: password}
+		if i := bytesIndexByte(userPass, ':'); i >= 0 && i+1 < len(userPass) {
+			return core.PresentedCredential{Scheme: "basic", Secret: string(userPass[i+1:])}
 		}
 	}
 	return none
 }
 
+func bytesIndexByte(b []byte, c byte) int {
+	for i, x := range b {
+		if x == c {
+			return i
+		}
+	}
+	return -1
+}
+
 func headerValues(h map[string][]string, name string) []string {
+	if v, ok := h[name]; ok {
+		return v
+	}
 	for k, v := range h {
 		if strings.EqualFold(k, name) {
 			return v

@@ -37,5 +37,16 @@ func (g *gateway) passThrough(w http.ResponseWriter, r *http.Request, c *call) {
 			Body:   doc.Body,
 		}
 	}
+	if doc.Digest != ([32]byte{}) && sameBodyBytes(resp.Body, doc.Body) {
+		writeMetadataTag(w, r, resp, etagFromDigest(doc.Digest))
+		return
+	}
 	writeMetadata(w, r, resp)
+}
+
+func sameBodyBytes(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return len(a) == 0 || &a[0] == &b[0]
 }

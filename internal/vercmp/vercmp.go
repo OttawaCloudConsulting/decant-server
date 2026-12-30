@@ -534,26 +534,33 @@ type exactItem struct {
 	setIdx int
 }
 
+const maxWordMaskTable = 8192
+
 // MatcherSet compiles multiple VersionSets into a single indexed structure so callers that
 // match many versions against many sets (such as OSV advisories for one package) do O(log K)
 // work per version on transitive ecosystems instead of O(K).
 type MatcherSet struct {
-	c               Comparer
-	n               int
-	transitive      bool
-	unbounded       []int
-	unboundedMask   uint64
-	exact           []exactItem
-	exactErrSets    []int
-	exactErrMask    uint64
-	leftOpen        []span // !hasLo && hasHi, sorted by hi ascending
-	leftSuffixMask  []uint64
-	rightOpen       []span // hasLo && !hasHi, sorted by lo ascending
-	rightPrefixMask []uint64
-	spans           []span // hasLo && hasHi, sorted by lo ascending
-	prefixMax       []upperBound
-	broken          []span
-	fallback        []*Matcher
+	c                Comparer
+	n                int
+	words            int
+	transitive       bool
+	unbounded        []int
+	unboundedMask    uint64
+	unboundedWords   []uint64
+	exact            []exactItem
+	exactErrSets     []int
+	exactErrMask     uint64
+	exactErrWords    []uint64
+	leftOpen         []span // !hasLo && hasHi, sorted by hi ascending
+	leftSuffixMask   []uint64
+	leftSuffixWords  []uint64
+	rightOpen        []span // hasLo && !hasHi, sorted by lo ascending
+	rightPrefixMask  []uint64
+	rightPrefixWords []uint64
+	spans            []span // hasLo && hasHi, sorted by lo ascending
+	prefixMax        []upperBound
+	broken           []span
+	fallback         []*Matcher
 }
 
 // NewMatcherSet builds an indexed matcher across matchers. Any nil entry is treated as
@@ -571,12 +578,19 @@ func NewMatcherSet(c Comparer, matchers []*Matcher) *MatcherSet {
 			return ms
 		}
 	}
-	useMask := len(matchers) <= 64
+	ms.words = (len(matchers) + 63) >> 6
+	useMask := ms.words == 1
+	if !useMask {
+		ms.unboundedWords = make([]uint64, ms.words)
+		ms.exactErrWords = make([]uint64, ms.words)
+	}
 	for g, m := range matchers {
 		if m == nil || m.all {
 			ms.unbounded = append(ms.unbounded, g)
 			if useMask {
 				ms.unboundedMask |= uint64(1) << g
+			} else {
+				ms.unboundedWords[g>>6] |= uint64(1) << (uint(g) & 63)
 			}
 			continue
 		}
@@ -592,6 +606,8 @@ func NewMatcherSet(c Comparer, matchers []*Matcher) *MatcherSet {
 			ms.exactErrSets = append(ms.exactErrSets, g)
 			if useMask {
 				ms.exactErrMask |= uint64(1) << g
+			} else {
+				ms.exactErrWords[g>>6] |= uint64(1) << (uint(g) & 63)
 			}
 		}
 		for _, s := range m.ranges {
@@ -605,6 +621,8 @@ func NewMatcherSet(c Comparer, matchers []*Matcher) *MatcherSet {
 				ms.unbounded = append(ms.unbounded, g)
 				if useMask {
 					ms.unboundedMask |= uint64(1) << g
+				} else {
+					ms.unboundedWords[g>>6] |= uint64(1) << (uint(g) & 63)
 				}
 			case !s.hasLo && s.hasHi:
 				ms.leftOpen = append(ms.leftOpen, s)
@@ -640,6 +658,30 @@ func NewMatcherSet(c Comparer, matchers []*Matcher) *MatcherSet {
 				ms.rightPrefixMask[i] = acc
 			}
 		}
+	} else {
+		w := ms.words
+		if len(ms.leftOpen) > 0 && len(ms.leftOpen)*w <= maxWordMaskTable {
+			ms.leftSuffixWords = make([]uint64, len(ms.leftOpen)*w)
+			for i := len(ms.leftOpen) - 1; i >= 0; i-- {
+				dst := ms.leftSuffixWords[i*w : (i+1)*w]
+				if i+1 < len(ms.leftOpen) {
+					copy(dst, ms.leftSuffixWords[(i+1)*w:(i+2)*w])
+				}
+				idx := ms.leftOpen[i].setIdx
+				dst[idx>>6] |= uint64(1) << (uint(idx) & 63)
+			}
+		}
+		if len(ms.rightOpen) > 0 && len(ms.rightOpen)*w <= maxWordMaskTable {
+			ms.rightPrefixWords = make([]uint64, len(ms.rightOpen)*w)
+			for i := range ms.rightOpen {
+				dst := ms.rightPrefixWords[i*w : (i+1)*w]
+				if i > 0 {
+					copy(dst, ms.rightPrefixWords[(i-1)*w:i*w])
+				}
+				idx := ms.rightOpen[i].setIdx
+				dst[idx>>6] |= uint64(1) << (uint(idx) & 63)
+			}
+		}
 	}
 	return ms
 }
@@ -647,6 +689,19 @@ func NewMatcherSet(c Comparer, matchers []*Matcher) *MatcherSet {
 // SupportsMask reports whether MatchStringMask can be used (transitive comparer with <= 64 sets).
 func (ms *MatcherSet) SupportsMask() bool {
 	return ms.fallback == nil && ms.n <= 64
+}
+
+// SupportsWords reports whether MatchStringWords can be used (transitive comparer with indexed sets).
+func (ms *MatcherSet) SupportsWords() bool {
+	return ms.fallback == nil && ms.words > 0
+}
+
+// WordCount returns the number of uint64 words needed by MatchStringWords, or 0 when unsupported.
+func (ms *MatcherSet) WordCount() int {
+	if ms.fallback != nil {
+		return 0
+	}
+	return ms.words
 }
 
 // MatchStringMask parses s without heap-allocating for built-in ecosystems and returns the
@@ -684,7 +739,11 @@ func (ms *MatcherSet) MatchStringMask(s string) (inMask, openMask uint64, parsed
 		if !parseGoInto(s, &gv) {
 			return 0, 0, false
 		}
-		inMask, openMask = ms.matchMask(&gv)
+		if len(ms.broken) == 0 {
+			inMask, openMask = ms.matchMaskGo(&gv)
+		} else {
+			inMask, openMask = ms.matchMaskGoFallback(gv)
+		}
 		return inMask, openMask, true
 	default:
 		pv, err := ms.c.Parse(s)
@@ -779,6 +838,562 @@ func (ms *MatcherSet) matchMaskNPM(nv *npmVersion) (inMask, openMask uint64) {
 	}
 	openMask = ms.exactErrMask &^ inMask
 	return inMask, openMask
+}
+
+func (ms *MatcherSet) matchMaskGoFallback(gv goVersion) (inMask, openMask uint64) {
+	return ms.matchMask(&gv)
+}
+
+func (ms *MatcherSet) matchMaskGo(gv *goVersion) (inMask, openMask uint64) {
+	inMask = ms.unboundedMask
+	if len(ms.exact) > 0 {
+		lo, hi := 0, len(ms.exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareGo(gv, ms.exact[mid].v.(*goVersion)) <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(ms.exact); i++ {
+			if compareGo(gv, ms.exact[i].v.(*goVersion)) != 0 {
+				break
+			}
+			inMask |= uint64(1) << ms.exact[i].setIdx
+		}
+	}
+	if len(ms.leftOpen) > 0 {
+		lo, hi := 0, len(ms.leftOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareGo(gv, ms.leftOpen[mid].hi.v.(*goVersion))
+			if c < 0 || (c == 0 && ms.leftOpen[mid].closed) {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo < len(ms.leftOpen) {
+			inMask |= ms.leftSuffixMask[lo]
+		}
+	}
+	if len(ms.rightOpen) > 0 {
+		lo, hi := 0, len(ms.rightOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareGo(gv, ms.rightOpen[mid].lo.v.(*goVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo > 0 {
+			inMask |= ms.rightPrefixMask[lo-1]
+		}
+	}
+	if len(ms.spans) > 0 {
+		lo, hi := 0, len(ms.spans)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareGo(gv, ms.spans[mid].lo.v.(*goVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo - 1; i >= 0; i-- {
+			pm := ms.prefixMax[i]
+			if pm.hasHi {
+				c := compareGo(gv, pm.v.(*goVersion))
+				if c > 0 || (c == 0 && !pm.closed) {
+					break
+				}
+			}
+			s := ms.spans[i]
+			bit := uint64(1) << s.setIdx
+			if inMask&bit != 0 {
+				continue
+			}
+			c := compareGo(gv, s.hi.v.(*goVersion))
+			if c < 0 || (c == 0 && s.closed) {
+				inMask |= bit
+			}
+		}
+	}
+	openMask = ms.exactErrMask &^ inMask
+	return inMask, openMask
+}
+
+// MatchStringWords parses s without heap-allocating for built-in ecosystems and fills
+// inWords[:WordCount()] and openWords[:WordCount()] with bitmasks of sets holding s and sets
+// left open by broken bounds. parsed is false when s does not parse.
+func (ms *MatcherSet) MatchStringWords(s string, inWords, openWords []uint64) (parsed bool) {
+	if ms.words == 1 {
+		inMask, openMask, ok := ms.MatchStringMask(s)
+		if !ok {
+			return false
+		}
+		inWords[0] = inMask
+		openWords[0] = openMask
+		return true
+	}
+	switch ms.c.(type) {
+	case goComparer:
+		var gv goVersion
+		if !parseGoInto(s, &gv) {
+			return false
+		}
+		if len(ms.broken) == 0 {
+			ms.matchWordsGo(&gv, inWords, openWords)
+		} else {
+			ms.matchWordsGoFallback(gv, inWords, openWords)
+		}
+		return true
+	case npmComparer:
+		var nv npmVersion
+		if !parseNPMStrictInto(s, &nv) {
+			return false
+		}
+		if len(ms.broken) == 0 {
+			ms.matchWordsNPM(&nv, inWords, openWords)
+		} else {
+			ms.matchWordsNPMFallback(nv, inWords, openWords)
+		}
+		return true
+	case nugetComparer:
+		var nv nugetVersion
+		if !parseNuGetStrictInto(s, &nv) {
+			return false
+		}
+		ms.matchWords(&nv, inWords, openWords)
+		return true
+	case pypiComparer:
+		var pv pypiVersion
+		if scanPEP440Into(s, &pv) != nil {
+			return false
+		}
+		ms.matchWords(&pv, inWords, openWords)
+		return true
+	default:
+		pv, err := ms.c.Parse(s)
+		if err != nil {
+			return false
+		}
+		ms.matchWords(pv, inWords, openWords)
+		return true
+	}
+}
+
+func (ms *MatcherSet) matchWordsGoFallback(gv goVersion, inWords, openWords []uint64) {
+	ms.matchWords(&gv, inWords, openWords)
+}
+
+func (ms *MatcherSet) matchWordsNPMFallback(nv npmVersion, inWords, openWords []uint64) {
+	ms.matchWords(&nv, inWords, openWords)
+}
+
+func (ms *MatcherSet) matchWordsGo(gv *goVersion, inWords, openWords []uint64) {
+	words := ms.words
+	inW := inWords[:words]
+	openW := openWords[:words]
+	copy(inW, ms.unboundedWords)
+	if len(ms.exact) > 0 {
+		lo, hi := 0, len(ms.exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareGo(gv, ms.exact[mid].v.(*goVersion)) <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(ms.exact); i++ {
+			if compareGo(gv, ms.exact[i].v.(*goVersion)) != 0 {
+				break
+			}
+			idx := ms.exact[i].setIdx
+			inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+		}
+	}
+	if len(ms.leftOpen) > 0 {
+		lo, hi := 0, len(ms.leftOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareGo(gv, ms.leftOpen[mid].hi.v.(*goVersion))
+			if c < 0 || (c == 0 && ms.leftOpen[mid].closed) {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo < len(ms.leftOpen) {
+			if len(ms.leftSuffixWords) > 0 {
+				src := ms.leftSuffixWords[lo*words : (lo+1)*words]
+				for w := range words {
+					inW[w] |= src[w]
+				}
+			} else {
+				for i := lo; i < len(ms.leftOpen); i++ {
+					idx := ms.leftOpen[i].setIdx
+					inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+				}
+			}
+		}
+	}
+	if len(ms.rightOpen) > 0 {
+		lo, hi := 0, len(ms.rightOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareGo(gv, ms.rightOpen[mid].lo.v.(*goVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo > 0 {
+			if len(ms.rightPrefixWords) > 0 {
+				src := ms.rightPrefixWords[(lo-1)*words : lo*words]
+				for w := range words {
+					inW[w] |= src[w]
+				}
+			} else {
+				for i := range lo {
+					idx := ms.rightOpen[i].setIdx
+					inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+				}
+			}
+		}
+	}
+	if len(ms.spans) > 0 {
+		lo, hi := 0, len(ms.spans)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareGo(gv, ms.spans[mid].lo.v.(*goVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo - 1; i >= 0; i-- {
+			pm := ms.prefixMax[i]
+			if pm.hasHi {
+				c := compareGo(gv, pm.v.(*goVersion))
+				if c > 0 || (c == 0 && !pm.closed) {
+					break
+				}
+			}
+			s := ms.spans[i]
+			wIdx := s.setIdx >> 6
+			bit := uint64(1) << (uint(s.setIdx) & 63)
+			if inW[wIdx]&bit != 0 {
+				continue
+			}
+			c := compareGo(gv, s.hi.v.(*goVersion))
+			if c < 0 || (c == 0 && s.closed) {
+				inW[wIdx] |= bit
+			}
+		}
+	}
+	for w := range words {
+		openW[w] = ms.exactErrWords[w] &^ inW[w]
+	}
+}
+
+func (ms *MatcherSet) matchWordsNPM(nv *npmVersion, inWords, openWords []uint64) {
+	words := ms.words
+	inW := inWords[:words]
+	openW := openWords[:words]
+	copy(inW, ms.unboundedWords)
+	if len(ms.exact) > 0 {
+		lo, hi := 0, len(ms.exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareNPM(nv, ms.exact[mid].v.(*npmVersion)) <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(ms.exact); i++ {
+			if compareNPM(nv, ms.exact[i].v.(*npmVersion)) != 0 {
+				break
+			}
+			idx := ms.exact[i].setIdx
+			inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+		}
+	}
+	if len(ms.leftOpen) > 0 {
+		lo, hi := 0, len(ms.leftOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareNPM(nv, ms.leftOpen[mid].hi.v.(*npmVersion))
+			if c < 0 || (c == 0 && ms.leftOpen[mid].closed) {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo < len(ms.leftOpen) {
+			if len(ms.leftSuffixWords) > 0 {
+				src := ms.leftSuffixWords[lo*words : (lo+1)*words]
+				for w := range words {
+					inW[w] |= src[w]
+				}
+			} else {
+				for i := lo; i < len(ms.leftOpen); i++ {
+					idx := ms.leftOpen[i].setIdx
+					inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+				}
+			}
+		}
+	}
+	if len(ms.rightOpen) > 0 {
+		lo, hi := 0, len(ms.rightOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareNPM(nv, ms.rightOpen[mid].lo.v.(*npmVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo > 0 {
+			if len(ms.rightPrefixWords) > 0 {
+				src := ms.rightPrefixWords[(lo-1)*words : lo*words]
+				for w := range words {
+					inW[w] |= src[w]
+				}
+			} else {
+				for i := range lo {
+					idx := ms.rightOpen[i].setIdx
+					inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+				}
+			}
+		}
+	}
+	if len(ms.spans) > 0 {
+		lo, hi := 0, len(ms.spans)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareNPM(nv, ms.spans[mid].lo.v.(*npmVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo - 1; i >= 0; i-- {
+			pm := ms.prefixMax[i]
+			if pm.hasHi {
+				c := compareNPM(nv, pm.v.(*npmVersion))
+				if c > 0 || (c == 0 && !pm.closed) {
+					break
+				}
+			}
+			s := ms.spans[i]
+			wIdx := s.setIdx >> 6
+			bit := uint64(1) << (uint(s.setIdx) & 63)
+			if inW[wIdx]&bit != 0 {
+				continue
+			}
+			c := compareNPM(nv, s.hi.v.(*npmVersion))
+			if c < 0 || (c == 0 && s.closed) {
+				inW[wIdx] |= bit
+			}
+		}
+	}
+	for w := range words {
+		openW[w] = ms.exactErrWords[w] &^ inW[w]
+	}
+}
+
+func (ms *MatcherSet) matchWords(v Version, inWords, openWords []uint64) {
+	words := ms.words
+	inW := inWords[:words]
+	openW := openWords[:words]
+	copy(inW, ms.unboundedWords)
+	if len(ms.exact) > 0 {
+		lo, hi := 0, len(ms.exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c, err := fastCmp(v, ms.exact[mid].v)
+			if err != nil {
+				lo = len(ms.exact)
+				break
+			}
+			if c <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(ms.exact); i++ {
+			c, err := fastCmp(v, ms.exact[i].v)
+			if err != nil || c != 0 {
+				break
+			}
+			idx := ms.exact[i].setIdx
+			inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+		}
+	}
+	if len(ms.leftOpen) > 0 {
+		if k, err := firstHoldingHiIdx(ms.leftOpen, v); err == nil && k < len(ms.leftOpen) {
+			if len(ms.leftSuffixWords) > 0 {
+				src := ms.leftSuffixWords[k*words : (k+1)*words]
+				for w := range words {
+					inW[w] |= src[w]
+				}
+			} else {
+				for i := k; i < len(ms.leftOpen); i++ {
+					idx := ms.leftOpen[i].setIdx
+					inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+				}
+			}
+		}
+	}
+	if len(ms.rightOpen) > 0 {
+		if idx, err := upperBoundLoIdx(ms.rightOpen, v); err == nil && idx > 0 {
+			if len(ms.rightPrefixWords) > 0 {
+				src := ms.rightPrefixWords[(idx-1)*words : idx*words]
+				for w := range words {
+					inW[w] |= src[w]
+				}
+			} else {
+				for i := range idx {
+					sIdx := ms.rightOpen[i].setIdx
+					inW[sIdx>>6] |= uint64(1) << (uint(sIdx) & 63)
+				}
+			}
+		}
+	}
+	if len(ms.spans) > 0 {
+		if idx, err := upperBoundLoIdx(ms.spans, v); err == nil {
+			for i := idx - 1; i >= 0; i-- {
+				below, err := ms.prefixMax[i].below(v)
+				if err != nil || below {
+					break
+				}
+				s := ms.spans[i]
+				wIdx := s.setIdx >> 6
+				bit := uint64(1) << (uint(s.setIdx) & 63)
+				if inW[wIdx]&bit != 0 {
+					continue
+				}
+				c, err := fastCmp(v, s.hi.v)
+				if err == nil && (c < 0 || (c == 0 && s.closed)) {
+					inW[wIdx] |= bit
+				}
+			}
+		}
+	}
+	for w := range words {
+		openW[w] = ms.exactErrWords[w] &^ inW[w]
+	}
+	for _, s := range ms.broken {
+		wIdx := s.setIdx >> 6
+		bit := uint64(1) << (uint(s.setIdx) & 63)
+		if inW[wIdx]&bit != 0 {
+			continue
+		}
+		in, err := s.contains(v)
+		switch {
+		case in:
+			inW[wIdx] |= bit
+			openW[wIdx] &^= bit
+		case err != nil:
+			openW[wIdx] |= bit
+		}
+	}
+}
+
+func (ms *MatcherSet) matchGoFallback(gv goVersion, out []uint8) {
+	ms.Match(&gv, out)
+}
+
+func (ms *MatcherSet) matchGo(gv *goVersion, out []uint8) {
+	clear(out[:ms.n])
+	for _, g := range ms.unbounded {
+		out[g] = SetIn
+	}
+	if len(ms.exact) > 0 {
+		lo, hi := 0, len(ms.exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareGo(gv, ms.exact[mid].v.(*goVersion)) <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(ms.exact); i++ {
+			if compareGo(gv, ms.exact[i].v.(*goVersion)) != 0 {
+				break
+			}
+			out[ms.exact[i].setIdx] = SetIn
+		}
+	}
+	if len(ms.leftOpen) > 0 {
+		lo, hi := 0, len(ms.leftOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareGo(gv, ms.leftOpen[mid].hi.v.(*goVersion))
+			if c < 0 || (c == 0 && ms.leftOpen[mid].closed) {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(ms.leftOpen); i++ {
+			out[ms.leftOpen[i].setIdx] = SetIn
+		}
+	}
+	if len(ms.rightOpen) > 0 {
+		lo, hi := 0, len(ms.rightOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareGo(gv, ms.rightOpen[mid].lo.v.(*goVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := range lo {
+			out[ms.rightOpen[i].setIdx] = SetIn
+		}
+	}
+	if len(ms.spans) > 0 {
+		lo, hi := 0, len(ms.spans)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareGo(gv, ms.spans[mid].lo.v.(*goVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo - 1; i >= 0; i-- {
+			pm := ms.prefixMax[i]
+			if pm.hasHi {
+				c := compareGo(gv, pm.v.(*goVersion))
+				if c > 0 || (c == 0 && !pm.closed) {
+					break
+				}
+			}
+			s := ms.spans[i]
+			if out[s.setIdx] == SetIn {
+				continue
+			}
+			c := compareGo(gv, s.hi.v.(*goVersion))
+			if c < 0 || (c == 0 && s.closed) {
+				out[s.setIdx] = SetIn
+			}
+		}
+	}
+	for _, g := range ms.exactErrSets {
+		if out[g] == SetOut {
+			out[g] = SetOpen
+		}
+	}
 }
 
 func (ms *MatcherSet) matchMask(v Version) (inMask, openMask uint64) {
@@ -883,7 +1498,11 @@ func (ms *MatcherSet) MatchString(s string, out []uint8) (parsed bool) {
 		if !parseGoInto(s, &gv) {
 			return false
 		}
-		ms.Match(&gv, out)
+		if ms.fallback == nil && len(ms.broken) == 0 {
+			ms.matchGo(&gv, out)
+		} else {
+			ms.matchGoFallback(gv, out)
+		}
 		return true
 	default:
 		pv, err := ms.c.Parse(s)

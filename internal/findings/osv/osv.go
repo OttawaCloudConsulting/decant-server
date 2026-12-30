@@ -7,6 +7,7 @@ package osv
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"expvar"
@@ -509,9 +510,92 @@ type packageData struct {
 	defective  bool
 	maskMu     sync.RWMutex
 	maskCache  map[uint64][]core.Finding
+	mask4Cache map[[4]uint64][]core.Finding
+	wordsCache map[string][]core.Finding
 }
 
 const maxCachedMasks = 512
+
+func (d *packageData) findingsForWords(inWords []uint64) []core.Finding {
+	if len(inWords) <= 4 {
+		var key [4]uint64
+		copy(key[:], inWords)
+		d.maskMu.RLock()
+		f, ok := d.mask4Cache[key]
+		d.maskMu.RUnlock()
+		if ok {
+			return f
+		}
+		f = d.buildFindingsForWords(inWords)
+		d.maskMu.Lock()
+		if d.mask4Cache == nil {
+			d.mask4Cache = make(map[[4]uint64][]core.Finding, 16)
+		}
+		if existing, exists := d.mask4Cache[key]; exists {
+			d.maskMu.Unlock()
+			return existing
+		}
+		if len(d.mask4Cache) < maxCachedMasks {
+			d.mask4Cache[key] = f
+		}
+		d.maskMu.Unlock()
+		return f
+	}
+	var stackKey [64]byte
+	var keyBuf []byte
+	if need := len(inWords) * 8; need <= len(stackKey) {
+		keyBuf = stackKey[:need]
+	} else {
+		keyBuf = make([]byte, need)
+	}
+	for i, w := range inWords {
+		binary.LittleEndian.PutUint64(keyBuf[i*8:], w)
+	}
+	d.maskMu.RLock()
+	f, ok := d.wordsCache[string(keyBuf)]
+	d.maskMu.RUnlock()
+	if ok {
+		return f
+	}
+	f = d.buildFindingsForWords(inWords)
+	keyStr := string(keyBuf)
+	d.maskMu.Lock()
+	if d.wordsCache == nil {
+		d.wordsCache = make(map[string][]core.Finding, 16)
+	}
+	if existing, exists := d.wordsCache[keyStr]; exists {
+		d.maskMu.Unlock()
+		return existing
+	}
+	if len(d.wordsCache) < maxCachedMasks {
+		d.wordsCache[keyStr] = f
+	}
+	d.maskMu.Unlock()
+	return f
+}
+
+func (d *packageData) buildFindingsForWords(inWords []uint64) []core.Finding {
+	count := 0
+	for _, a := range d.advs {
+		if inWords[a.set>>6]&(uint64(1)<<(uint(a.set)&63)) != 0 {
+			count++
+		}
+	}
+	if count == 1 {
+		for _, a := range d.advs {
+			if inWords[a.set>>6]&(uint64(1)<<(uint(a.set)&63)) != 0 {
+				return a.single
+			}
+		}
+	}
+	f := make([]core.Finding, 0, count)
+	for _, a := range d.advs {
+		if inWords[a.set>>6]&(uint64(1)<<(uint(a.set)&63)) != 0 {
+			f = append(f, a.finding)
+		}
+	}
+	return f
+}
 
 func (d *packageData) findingsForMask(mask uint64) []core.Finding {
 	d.maskMu.RLock()
@@ -656,7 +740,101 @@ func (s *Source) matchVersions(st state, data *packageData, vs []core.VersionRef
 		return fs
 	}
 
-	result := make([]uint8, len(sets))
+	if ms != nil && ms.SupportsWords() {
+		words := ms.WordCount()
+		var inStack, openStack [4]uint64
+		var inW, openW []uint64
+		if words <= len(inStack) {
+			inW = inStack[:words]
+			openW = openStack[:words]
+		} else {
+			inW = make([]uint64, words)
+			openW = make([]uint64, words)
+		}
+		if len(vs) == 1 {
+			v := vs[0]
+			if !ms.MatchStringWords(v.Version, inW, openW) {
+				clear(inW)
+				clear(openW)
+				for g, m := range sets {
+					wIdx := g >> 6
+					bit := uint64(1) << (uint(g) & 63)
+					if m.unbounded || slices.Contains(m.set.Exact, v.Version) {
+						inW[wIdx] |= bit
+					} else {
+						openW[wIdx] |= bit
+					}
+				}
+			}
+			var anyIn, anyOpen uint64
+			for w := range words {
+				anyIn |= inW[w]
+				anyOpen |= openW[w]
+			}
+			fs.ByVersion[0].State = base
+			if defective || anyOpen != 0 {
+				fs.ByVersion[0].State = unparseable
+			}
+			if anyIn != 0 {
+				fs.ByVersion[0].Findings = data.findingsForWords(inW)
+			}
+			return fs
+		}
+		var lastStack [4]uint64
+		var lastW []uint64
+		if words <= len(lastStack) {
+			lastW = lastStack[:words]
+		} else {
+			lastW = make([]uint64, words)
+		}
+		hasLast := false
+		var lastFindings []core.Finding
+		for i, v := range vs {
+			if !ms.MatchStringWords(v.Version, inW, openW) {
+				clear(inW)
+				clear(openW)
+				for g, m := range sets {
+					wIdx := g >> 6
+					bit := uint64(1) << (uint(g) & 63)
+					if m.unbounded || slices.Contains(m.set.Exact, v.Version) {
+						inW[wIdx] |= bit
+					} else {
+						openW[wIdx] |= bit
+					}
+				}
+			}
+			var anyIn, anyOpen uint64
+			for w := range words {
+				anyIn |= inW[w]
+				anyOpen |= openW[w]
+			}
+			fs.ByVersion[i].State = base
+			if defective || anyOpen != 0 {
+				fs.ByVersion[i].State = unparseable
+			}
+			if anyIn == 0 {
+				continue
+			}
+			if hasLast && slices.Equal(inW, lastW) {
+				fs.ByVersion[i].Findings = lastFindings
+				continue
+			}
+			f := data.findingsForWords(inW)
+			copy(lastW, inW)
+			hasLast = true
+			lastFindings = f
+			fs.ByVersion[i].Findings = f
+		}
+		return fs
+	}
+
+	var resultStack [8]uint8
+	var result []uint8
+	if len(sets) <= len(resultStack) {
+		result = resultStack[:len(sets)]
+	} else {
+		result = make([]uint8, len(sets))
+	}
 	var shared map[string][]core.Finding
 	var matched []int
 	var key []byte

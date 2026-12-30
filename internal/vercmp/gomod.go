@@ -14,8 +14,37 @@ type goComparer struct{}
 
 type goVersion struct {
 	raw                 string
-	major, minor, patch string
 	pre                 string
+	major, minor, patch uint64
+	bigNum              bool
+}
+
+// GoVersion is a parsed Go module version that can be stored by value without heap allocation.
+type GoVersion struct {
+	v goVersion
+}
+
+// ParseGo parses a Go module version by value, matching golang.org/x/mod/semver plus OSV's
+// optional omitted leading 'v'.
+func ParseGo(s string) (GoVersion, bool) {
+	var v GoVersion
+	if !parseGoInto(s, &v.v) {
+		return GoVersion{}, false
+	}
+	return v, true
+}
+
+// CompareGo orders two GoVersion values identically to Version.Compare.
+func CompareGo(a, b GoVersion) int {
+	return compareGo(&a.v, &b.v)
+}
+
+// HasPrerelease reports whether v has a prerelease suffix.
+func (v GoVersion) HasPrerelease() bool { return v.v.pre != "" }
+
+// MajorMinorPatch returns the numeric core components when they fit in uint64 (big == false).
+func (v GoVersion) MajorMinorPatch() (major, minor, patch uint64, big bool) {
+	return v.v.major, v.v.minor, v.v.patch, v.v.bigNum
 }
 
 func (goComparer) Parse(s string) (Version, error) {
@@ -36,6 +65,34 @@ func (v *goVersion) Compare(other Version) (int, error) {
 
 func (v *goVersion) String() string { return v.raw }
 
+// scanGoUint parses a semver NUMERICIDENTIFIER (0|[1-9]\d*) at s[i:].
+// Numbers up to 19 digits always fit in uint64 without overflow; longer valid numbers set big=true.
+func scanGoUint(s string, i int) (val uint64, end int, big bool, ok bool) {
+	if i >= len(s) || !isDigit(s[i]) {
+		return 0, i, false, false
+	}
+	if s[i] == '0' {
+		if i+1 < len(s) && isDigit(s[i+1]) {
+			return 0, i, false, false
+		}
+		return 0, i + 1, false, true
+	}
+	var n uint64
+	j := i
+	limit := min(i+19, len(s))
+	for j < limit && isDigit(s[j]) {
+		n = n*10 + uint64(s[j]-'0')
+		j++
+	}
+	if j < len(s) && isDigit(s[j]) {
+		big = true
+		for j < len(s) && isDigit(s[j]) {
+			j++
+		}
+	}
+	return n, j, big, true
+}
+
 // parseGoInto parses s into dst matching golang.org/x/mod/semver's grammar,
 // allowing an omitted leading 'v' when s begins with an ASCII digit (OSV spelling).
 // Short forms vMAJOR and vMAJOR.MINOR are valid only with no prerelease or build suffix.
@@ -49,35 +106,32 @@ func parseGoInto(raw string, dst *goVersion) bool {
 	} else if !isDigit(s[0]) {
 		return false
 	}
-	majorEnd, ok := scanNumeric(s, 0)
+	major, majorEnd, bigMaj, ok := scanGoUint(s, 0)
 	if !ok {
 		return false
 	}
-	major := s[:majorEnd]
 	if majorEnd == len(s) {
-		*dst = goVersion{raw: raw, major: major, minor: "0", patch: "0"}
+		*dst = goVersion{raw: raw, major: major, bigNum: bigMaj}
 		return true
 	}
 	if s[majorEnd] != '.' {
 		return false
 	}
-	minorEnd, ok := scanNumeric(s, majorEnd+1)
+	minor, minorEnd, bigMin, ok := scanGoUint(s, majorEnd+1)
 	if !ok {
 		return false
 	}
-	minor := s[majorEnd+1 : minorEnd]
 	if minorEnd == len(s) {
-		*dst = goVersion{raw: raw, major: major, minor: minor, patch: "0"}
+		*dst = goVersion{raw: raw, major: major, minor: minor, bigNum: bigMaj || bigMin}
 		return true
 	}
 	if s[minorEnd] != '.' {
 		return false
 	}
-	patchEnd, ok := scanNumeric(s, minorEnd+1)
+	patch, patchEnd, bigPat, ok := scanGoUint(s, minorEnd+1)
 	if !ok {
 		return false
 	}
-	patch := s[minorEnd+1 : patchEnd]
 	i := patchEnd
 	var pre string
 	if i < len(s) && s[i] == '-' {
@@ -99,18 +153,72 @@ func parseGoInto(raw string, dst *goVersion) bool {
 	if i != len(s) {
 		return false
 	}
-	*dst = goVersion{raw: raw, major: major, minor: minor, patch: patch, pre: pre}
+	*dst = goVersion{raw: raw, pre: pre, major: major, minor: minor, patch: patch, bigNum: bigMaj || bigMin || bigPat}
 	return true
 }
 
 func compareGo(v, w *goVersion) int {
-	if c := compareNumericStrings(v.major, w.major); c != 0 {
+	if v.bigNum || w.bigNum {
+		return compareGoBig(v, w)
+	}
+	if v.major != w.major {
+		if v.major < w.major {
+			return -1
+		}
+		return 1
+	}
+	if v.minor != w.minor {
+		if v.minor < w.minor {
+			return -1
+		}
+		return 1
+	}
+	if v.patch != w.patch {
+		if v.patch < w.patch {
+			return -1
+		}
+		return 1
+	}
+	if v.pre == w.pre {
+		return 0
+	}
+	return compareGoPrerelease(v.pre, w.pre)
+}
+
+func extractGoNumStrings(raw string) (major, minor, patch string) {
+	s := raw
+	if len(s) > 0 && s[0] == 'v' {
+		s = s[1:]
+	}
+	end := len(s)
+	for i := range len(s) {
+		if s[i] == '-' || s[i] == '+' {
+			end = i
+			break
+		}
+	}
+	core := s[:end]
+	major, rest, ok := strings.Cut(core, ".")
+	if !ok {
+		return major, "0", "0"
+	}
+	minor, patch, ok = strings.Cut(rest, ".")
+	if !ok {
+		return major, minor, "0"
+	}
+	return major, minor, patch
+}
+
+func compareGoBig(v, w *goVersion) int {
+	vmaj, vmin, vpat := extractGoNumStrings(v.raw)
+	wmaj, wmin, wpat := extractGoNumStrings(w.raw)
+	if c := compareNumericStrings(vmaj, wmaj); c != 0 {
 		return c
 	}
-	if c := compareNumericStrings(v.minor, w.minor); c != 0 {
+	if c := compareNumericStrings(vmin, wmin); c != 0 {
 		return c
 	}
-	if c := compareNumericStrings(v.patch, w.patch); c != 0 {
+	if c := compareNumericStrings(vpat, wpat); c != 0 {
 		return c
 	}
 	if v.pre == w.pre {

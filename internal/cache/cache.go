@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -259,21 +260,19 @@ type fillOptions struct {
 	chart bool
 }
 
+type sha256Staged interface {
+	Sum256() blob.Digest
+}
+
 func (c *Cache) fillVerified(ctx context.Context, repo core.RepoID, key core.ArtifactKey, at adapter.Located, opts fillOptions) (Entry, error) {
-	var h hash.Hash
 	var localHash bool
 	if at.Integrity.Algorithm == core.LocalSHA256 {
 		if !c.allowLocalHash[repo] || len(at.Integrity.Digest) != 0 {
 			return Entry{}, fmt.Errorf("%w: %s %s: local checksum opt-in is not enabled", ErrIntegrity, repo, key)
 		}
-		h = sha256.New()
 		localHash = true
-	} else {
-		var err error
-		h, err = hasher(at.Integrity)
-		if err != nil {
-			return Entry{}, fmt.Errorf("%w: %s %s: %v", ErrIntegrity, repo, key, err)
-		}
+	} else if err := checkIntegritySpec(at.Integrity); err != nil {
+		return Entry{}, fmt.Errorf("%w: %s %s: %v", ErrIntegrity, repo, key, err)
 	}
 	u, err := c.resolveArtifact(repo, at.Source.Path)
 	if err != nil {
@@ -283,11 +282,11 @@ func (c *Cache) fillVerified(ctx context.Context, repo core.RepoID, key core.Art
 		if e, ok, err := c.Lookup(ctx, repo, key); err != nil || ok {
 			return e, err
 		}
-		return c.fill(ctx, repo, key, at, u, h, localHash, opts)
+		return c.fill(ctx, repo, key, at, u, localHash, opts)
 	})
 }
 
-func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey, at adapter.Located, u *url.URL, h hash.Hash, localHash bool, opts fillOptions) (Entry, error) {
+func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey, at adapter.Located, u *url.URL, localHash bool, opts fillOptions) (Entry, error) {
 	var resp *http.Response
 	var err error
 	if opts.size > maxArtifactBytes {
@@ -321,7 +320,24 @@ func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey
 		return Entry{}, err
 	}
 	defer staged.Abort()
-	n, err := copyArtifact(io.MultiWriter(staged, h), resp.Body, limit)
+	// Reuse the blob store's SHA-256 digest when available so SHA-256 and LocalSHA256
+	// artifacts are hashed once instead of twice, still verifying before Commit.
+	ds, reuseSHA256 := staged.(sha256Staged)
+	reuseSHA256 = reuseSHA256 && (localHash || at.Integrity.Algorithm == core.SHA256)
+	var h hash.Hash
+	var dst io.Writer = staged
+	if !reuseSHA256 {
+		if localHash {
+			h = sha256.New()
+		} else {
+			h, err = hasher(at.Integrity)
+			if err != nil {
+				return Entry{}, fmt.Errorf("%w: %s %s: %v", ErrIntegrity, repo, key, err)
+			}
+		}
+		dst = io.MultiWriter(staged, h)
+	}
+	n, err := copyArtifact(dst, resp.Body, limit)
 	if err != nil {
 		return Entry{}, fmt.Errorf("%w: GET %s: %v", ErrUpstream, safeURL(fetchURL), err)
 	}
@@ -337,10 +353,16 @@ func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey
 	if n > limit {
 		return Entry{}, ErrBudget
 	}
-	got := h.Sum(nil)
+	var got []byte
+	if reuseSHA256 {
+		sum := ds.Sum256()
+		got = sum[:]
+	} else {
+		got = h.Sum(nil)
+	}
 	integrity := at.Integrity
 	if localHash {
-		integrity = core.Integrity{Algorithm: core.LocalSHA256, Digest: got}
+		integrity = core.Integrity{Algorithm: core.LocalSHA256, Digest: slices.Clone(got)}
 	} else if !bytes.Equal(got, at.Integrity.Digest) {
 		return Entry{}, fmt.Errorf("%w: %s %s: got %x, want %x", ErrIntegrity, repo, key, got, at.Integrity.Digest)
 	}
@@ -440,6 +462,26 @@ func safeURL(u *url.URL) string {
 	cp.Fragment = ""
 	cp.RawFragment = ""
 	return cp.Redacted()
+}
+
+func checkIntegritySpec(want core.Integrity) error {
+	var size int
+	switch want.Algorithm {
+	case core.SHA1:
+		size = sha1.Size
+	case core.SHA256:
+		size = sha256.Size
+	case core.SHA512:
+		size = sha512.Size
+	case core.HashNone:
+		return errors.New("the metadata publishes no checksum")
+	default:
+		return fmt.Errorf("unknown hash algorithm %d", want.Algorithm)
+	}
+	if len(want.Digest) != size {
+		return fmt.Errorf("expected digest has %d bytes, not %d", len(want.Digest), size)
+	}
+	return nil
 }
 
 func hasher(want core.Integrity) (hash.Hash, error) {
@@ -545,10 +587,22 @@ func copyArtifact(dst io.Writer, src io.Reader, limit int64) (int64, error) {
 	return n + extra, err
 }
 
-// copyBody copies an upstream body through a 256 KiB buffer. Against io.Copy's 32 KiB, it took
-// the copy, hash and write of a 45 MB tarball from 88 ms to 69 ms on the development Mac.
+// copyBody copies an upstream body through a pooled 256 KiB buffer. Against io.Copy's 32 KiB,
+// it took the copy, hash and write of a 45 MB tarball from 88 ms to 69 ms on the development Mac,
+// while pooling avoids a 256 KiB heap allocation on small metadata and artifact fetches.
+const copyBodyBufSize = 256 << 10
+
+var copyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, copyBodyBufSize)
+		return &b
+	},
+}
+
 func copyBody(dst io.Writer, src io.Reader) (int64, error) {
-	return io.CopyBuffer(dst, src, make([]byte, 256<<10))
+	p := copyBufPool.Get().(*[]byte)
+	defer copyBufPool.Put(p)
+	return io.CopyBuffer(dst, src, *p)
 }
 
 // WaitIdle drains detached fetches after all callers have stopped.

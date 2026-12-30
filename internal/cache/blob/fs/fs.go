@@ -93,6 +93,14 @@ func (w *staged) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Sum256 returns the SHA-256 digest of all bytes written to w so far without mutating hash
+// state or committing the blob.
+func (w *staged) Sum256() blob.Digest {
+	var d blob.Digest
+	w.h.Sum(d[:0])
+	return d
+}
+
 func (w *staged) Commit(ctx context.Context) (blob.Digest, error) {
 	var d blob.Digest
 	if w.done {

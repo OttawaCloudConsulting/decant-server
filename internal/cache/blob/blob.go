@@ -21,8 +21,33 @@ func ParseDigest(s string) (Digest, error) {
 	if hex.DecodedLen(len(s)) != len(d) {
 		return d, fmt.Errorf("blob: digest %q is not 64 hex digits", s)
 	}
-	_, err := hex.Decode(d[:], []byte(s))
-	return d, err
+	if len(s) != 64 {
+		return d, hex.ErrLength
+	}
+	for i := range 32 {
+		hi, ok1 := fromHexChar(s[i*2])
+		if !ok1 {
+			return d, hex.InvalidByteError(s[i*2])
+		}
+		lo, ok2 := fromHexChar(s[i*2+1])
+		if !ok2 {
+			return d, hex.InvalidByteError(s[i*2+1])
+		}
+		d[i] = hi<<4 | lo
+	}
+	return d, nil
+}
+
+func fromHexChar(c byte) (byte, bool) {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0', true
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10, true
+	case 'A' <= c && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
 }
 
 type PurgeResult struct {

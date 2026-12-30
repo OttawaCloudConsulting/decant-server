@@ -5,16 +5,18 @@ package osv
 import (
 	"archive/zip"
 	"bufio"
+	"compress/flate"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -41,6 +43,16 @@ const (
 	// stallTimeout ends a request whose response has sent no byte for that long. A whole request
 	// has no deadline, because all.zip can take minutes to arrive.
 	stallTimeout = time.Minute
+
+	multiInsertRows = 50
+	maxScratchBuf   = 256 << 10
+)
+
+var (
+	insertAdvisoryMulti = `INSERT INTO osv_advisory (ecosystem, id, modified, withdrawn, class, severity, summary, aliases) VALUES ` +
+		strings.TrimSuffix(strings.Repeat("(?,?,?,?,?,?,?,?),", multiInsertRows), ",")
+	insertAffectedMulti = `INSERT INTO osv_affected (ecosystem, package, advisory_id, versions) VALUES ` +
+		strings.TrimSuffix(strings.Repeat("(?,?,?,?),", multiInsertRows), ",")
 )
 
 // limits holds the bounds above, so that tests can shorten them.
@@ -129,6 +141,126 @@ func (s *Source) Run(ctx context.Context) error {
 	}
 }
 
+// bufReaderAt buffers ReadAt calls across a small set of pages so parallel zip workers
+// reading disjoint contiguous ranges do not evict each other's window.
+type bufReaderPage struct {
+	buf []byte
+	off int64
+	n   int
+	use uint64
+}
+
+type bufReaderAt struct {
+	mu    sync.Mutex
+	r     io.ReaderAt
+	pages []bufReaderPage
+	clock uint64
+}
+
+func newBufReaderAt(r io.ReaderAt, slots, pageSize int) *bufReaderAt {
+	backing := make([]byte, slots*pageSize)
+	pages := make([]bufReaderPage, slots)
+	for i := range slots {
+		pages[i].buf = backing[i*pageSize : (i+1)*pageSize]
+	}
+	return &bufReaderAt{r: r, pages: pages}
+}
+
+func (b *bufReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	pageSize := len(b.pages[0].buf)
+	if len(p) >= pageSize {
+		return b.r.ReadAt(p, off)
+	}
+	b.mu.Lock()
+	b.clock++
+	tick := b.clock
+	victim := 0
+	for i := range b.pages {
+		pg := &b.pages[i]
+		if pg.n > 0 && off >= pg.off && off+int64(len(p)) <= pg.off+int64(pg.n) {
+			pg.use = tick
+			n := copy(p, pg.buf[off-pg.off:off-pg.off+int64(len(p))])
+			b.mu.Unlock()
+			return n, nil
+		}
+		if pg.use < b.pages[victim].use {
+			victim = i
+		}
+	}
+	pg := &b.pages[victim]
+	rn, err := b.r.ReadAt(pg.buf, off)
+	pg.off = off
+	pg.n = rn
+	pg.use = tick
+	copied := copy(p, pg.buf[:rn])
+	b.mu.Unlock()
+	if copied == len(p) {
+		return copied, nil
+	}
+	if err != nil {
+		return copied, err
+	}
+	return copied, io.EOF
+}
+
+type flateHolder struct {
+	br *bufio.Reader
+	fr io.ReadCloser
+}
+
+type pooledFlateReader struct {
+	pool *sync.Pool
+	h    *flateHolder
+}
+
+func (r *pooledFlateReader) Read(p []byte) (int, error) {
+	return r.h.fr.Read(p)
+}
+
+func (r *pooledFlateReader) Close() error {
+	if r.h == nil {
+		return nil
+	}
+	err := r.h.fr.Close()
+	r.pool.Put(r.h)
+	r.h = nil
+	return err
+}
+
+func registerPooledDeflate(z *zip.Reader) {
+	var pool sync.Pool
+	z.RegisterDecompressor(zip.Deflate, func(r io.Reader) io.ReadCloser {
+		h, _ := pool.Get().(*flateHolder)
+		if h == nil {
+			br := bufio.NewReaderSize(r, 4096)
+			h = &flateHolder{br: br, fr: flate.NewReader(br)}
+		} else {
+			h.br.Reset(r)
+			_ = h.fr.(flate.Resetter).Reset(h.br, nil)
+		}
+		return &pooledFlateReader{pool: &pool, h: h}
+	})
+}
+
+func (s *Source) ecoIsEmpty(ctx context.Context) (bool, error) {
+	var hasAny bool
+	err := s.db.Read(ctx, func(tx store.Tx) error {
+		return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM osv_advisory WHERE ecosystem = ?1)
+			OR EXISTS(SELECT 1 FROM osv_affected WHERE ecosystem = ?1)
+			OR EXISTS(SELECT 1 FROM osv_defective WHERE ecosystem = ?1)
+			OR EXISTS(SELECT 1 FROM osv_defective_package WHERE ecosystem = ?1)`, string(s.eco)).Scan(&hasAny)
+	})
+	return !hasAny, err
+}
+
+type zipEntry struct {
+	id string
+	zf *zip.File
+}
+
 func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) {
 	res := SyncResult{Bulk: true, Written: map[string]int{}}
 	f, err := os.CreateTemp(s.cfg.TempDir, "osv-"+s.dir+"-*.zip")
@@ -145,48 +277,204 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 	if err != nil {
 		return res, err
 	}
-	z, err := zip.NewReader(f, size)
+	workers := min(6, runtime.GOMAXPROCS(0))
+	bra := newBufReaderAt(f, max(workers, 2), 64<<10)
+	z, err := zip.NewReader(bra, size)
 	if err != nil {
 		return res, fmt.Errorf("all.zip: %w", err)
 	}
 	if len(z.File) > s.lim.entries {
 		return res, fmt.Errorf("all.zip holds %d files, over the limit of %d", len(z.File), s.lim.entries)
 	}
-	seen := map[string]bool{}
+	registerPooledDeflate(z)
+
+	freshEco, err := s.ecoIsEmpty(ctx)
+	if err != nil {
+		return res, err
+	}
+
+	seen := make(map[string]struct{}, len(z.File))
 	var cursor time.Time
-	batch := make([]record, 0, chunk)
+
+	if len(z.File) < 64 {
+		workers = 1
+	}
+
+	// Double-buffer at most two 250-record chunks so decompression/parsing overlaps SQLite
+	// commits without increasing peak memory.
+	loadCtx, cancelLoad := context.WithCancel(ctx)
+	defer cancelLoad()
+
+	type writeJob struct {
+		recs   []record
+		fresh  bool
+		bufIdx int
+	}
+	recsBufs := [2][]record{make([]record, chunk), make([]record, chunk)}
+	freeCh := make(chan int, 2)
+	freeCh <- 0
+	freeCh <- 1
+	workCh := make(chan writeJob, 1)
+
+	var writeErr error
+	var writerWG sync.WaitGroup
+	writerWG.Add(1)
+	go func() {
+		defer writerWG.Done()
+		for job := range workCh {
+			if writeErr == nil {
+				if err := s.writeBatch(loadCtx, job.recs, start, &res, job.fresh); err != nil {
+					writeErr = err
+					cancelLoad()
+				}
+			}
+			clear(recsBufs[job.bufIdx][:len(job.recs)])
+			freeCh <- job.bufIdx
+		}
+	}()
+
+	type parseTask struct {
+		entries []zipEntry
+		out     []record
+	}
+	var parseTasks chan parseTask
+	var parseDone sync.WaitGroup
+	var workerWG sync.WaitGroup
+	if workers > 1 {
+		parseTasks = make(chan parseTask, workers)
+		for range workers {
+			workerWG.Add(1)
+			go func() {
+				defer workerWG.Done()
+				parser := newRecordParser()
+				buf := make([]byte, 0, 16<<10)
+				for task := range parseTasks {
+					for i, e := range task.entries {
+						var err error
+						buf, err = readEntryInto(e.zf, buf)
+						if err != nil {
+							task.out[i] = record{id: e.id, defect: err.Error()}
+						} else {
+							task.out[i] = parser.parse(buf, e.id, s.dir)
+						}
+						if cap(buf) > maxScratchBuf {
+							buf = make([]byte, 0, 16<<10)
+						}
+					}
+					parseDone.Done()
+				}
+			}()
+		}
+	}
+
+	var singleParser *recordParser
+	var singleBuf []byte
+	if workers == 1 {
+		singleParser = newRecordParser()
+		singleBuf = make([]byte, 0, 16<<10)
+	}
+
+	batchEntries := make([]zipEntry, 0, chunk)
+	flush := func() bool {
+		if len(batchEntries) == 0 {
+			return true
+		}
+		var bufIdx int
+		select {
+		case bufIdx = <-freeCh:
+		case <-loadCtx.Done():
+			return false
+		}
+		out := recsBufs[bufIdx][:len(batchEntries)]
+		if workers == 1 {
+			for i, e := range batchEntries {
+				var err error
+				singleBuf, err = readEntryInto(e.zf, singleBuf)
+				if err != nil {
+					out[i] = record{id: e.id, defect: err.Error()}
+				} else {
+					out[i] = singleParser.parse(singleBuf, e.id, s.dir)
+				}
+				if cap(singleBuf) > maxScratchBuf {
+					singleBuf = make([]byte, 0, 64<<10)
+				}
+			}
+		} else {
+			n := len(batchEntries)
+			w := min(workers, n)
+			per := (n + w - 1) / w
+			parseDone.Add(w)
+			for wi := range w {
+				lo := wi * per
+				hi := min(lo+per, n)
+				if lo >= hi {
+					parseDone.Done()
+					continue
+				}
+				parseTasks <- parseTask{entries: batchEntries[lo:hi], out: out[lo:hi]}
+			}
+			parseDone.Wait()
+		}
+
+		for i := range out {
+			r := &out[i]
+			if _, dup := seen[r.id]; dup {
+				freshEco = false
+			} else {
+				seen[r.id] = struct{}{}
+			}
+			// A record dated after start is stored at start and does not move the cursor, which
+			// would otherwise skip every record listed before that date.
+			if r.modified.After(cursor) && !r.modified.After(start) {
+				cursor = r.modified
+			}
+		}
+
+		batchEntries = batchEntries[:0]
+		select {
+		case workCh <- writeJob{recs: out, fresh: freshEco, bufIdx: bufIdx}:
+			return true
+		case <-loadCtx.Done():
+			clear(recsBufs[bufIdx][:len(out)])
+			freeCh <- bufIdx
+			return false
+		}
+	}
+
 	for _, zf := range z.File {
 		id, ok := strings.CutSuffix(zf.Name, ".json")
 		if !ok || strings.Contains(id, "/") {
 			continue
 		}
 		res.Entries++
-		b, err := readEntry(zf)
-		var r record
-		if err != nil {
-			r = record{id: id, defect: err.Error()}
-		} else {
-			r = parseRecord(b, id, s.dir)
-		}
-		seen[id] = true
-		// A record dated after start is stored at start and does not move the cursor, which
-		// would otherwise skip every record listed before that date.
-		if r.modified.After(cursor) && !r.modified.After(start) {
-			cursor = r.modified
-		}
-		batch = append(batch, r)
-		if len(batch) == chunk {
-			if err := s.write(ctx, batch, start, &res); err != nil {
-				return res, err
+		batchEntries = append(batchEntries, zipEntry{id: id, zf: zf})
+		if len(batchEntries) == chunk {
+			if !flush() {
+				break
 			}
-			batch = batch[:0]
 		}
 	}
-	if err := s.write(ctx, batch, start, &res); err != nil {
+	if loadCtx.Err() == nil {
+		flush()
+	}
+
+	if parseTasks != nil {
+		close(parseTasks)
+		workerWG.Wait()
+	}
+	close(workCh)
+	writerWG.Wait()
+
+	if writeErr != nil {
+		return res, writeErr
+	}
+	if err := ctx.Err(); err != nil {
 		return res, err
 	}
-	if err := s.sweep(ctx, seen, start, &res); err != nil {
-		return res, err
+	if !freshEco {
+		if err := s.sweep(ctx, seen, start, &res); err != nil {
+			return res, err
+		}
 	}
 	asOf := start
 	if !lastModified.IsZero() && lastModified.Before(asOf) {
@@ -195,24 +483,43 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 	return res, s.finish(ctx, cursor, asOf, &res)
 }
 
-func readEntry(zf *zip.File) ([]byte, error) {
+func readEntryInto(zf *zip.File, buf []byte) ([]byte, error) {
 	rc, err := zf.Open()
 	if err != nil {
-		return nil, err
+		return buf[:0], err
 	}
 	defer rc.Close()
-	b, err := io.ReadAll(io.LimitReader(rc, maxRecord+1))
-	if err != nil {
-		return nil, err
+	if u := zf.UncompressedSize64; u > 0 && u <= maxRecord && int(u)+1 > cap(buf) {
+		buf = make([]byte, 0, int(u)+1)
+	} else {
+		buf = buf[:0]
 	}
-	if len(b) > maxRecord {
-		return nil, fmt.Errorf("record is over %d bytes", maxRecord)
+	for {
+		if len(buf) == cap(buf) {
+			if len(buf) > maxRecord {
+				return buf[:0], fmt.Errorf("record is over %d bytes", maxRecord)
+			}
+			nextCap := min(max(cap(buf)*2, 4096), maxRecord+1)
+			nb := make([]byte, len(buf), nextCap)
+			copy(nb, buf)
+			buf = nb
+		}
+		n, err := rc.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if len(buf) > maxRecord {
+			return buf[:0], fmt.Errorf("record is over %d bytes", maxRecord)
+		}
+		if err == io.EOF {
+			return buf, nil
+		}
+		if err != nil {
+			return buf[:0], err
+		}
 	}
-	return b, nil
 }
 
 // sweep deletes the records that the database holds and the export does not.
-func (s *Source) sweep(ctx context.Context, seen map[string]bool, start time.Time, res *SyncResult) error {
+func (s *Source) sweep(ctx context.Context, seen map[string]struct{}, start time.Time, res *SyncResult) error {
 	var gone []record
 	err := s.db.Read(ctx, func(tx store.Tx) error {
 		rows, err := tx.Query(allIDs, string(s.eco))
@@ -225,7 +532,7 @@ func (s *Source) sweep(ctx context.Context, seen map[string]bool, start time.Tim
 			if err := rows.Scan(&id); err != nil {
 				return err
 			}
-			if !seen[id] {
+			if _, ok := seen[id]; !ok {
 				gone = append(gone, record{id: id, gone: true})
 			}
 		}
@@ -244,6 +551,13 @@ func (s *Source) sweep(ctx context.Context, seen map[string]bool, start time.Tim
 	return nil
 }
 
+var dlBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 256<<10)
+		return &b
+	},
+}
+
 func (s *Source) download(ctx context.Context, w io.Writer) (lastModified time.Time, err error) {
 	resp, err := s.get(ctx, "all.zip")
 	if err != nil {
@@ -256,7 +570,9 @@ func (s *Source) download(ctx context.Context, w io.Writer) (lastModified time.T
 	if resp.ContentLength > s.lim.download {
 		return time.Time{}, fmt.Errorf("GET all.zip: %d bytes, over the limit of %d", resp.ContentLength, s.lim.download)
 	}
-	n, err := io.Copy(w, io.LimitReader(resp.Body, s.lim.download+1))
+	p := dlBufPool.Get().(*[]byte)
+	defer dlBufPool.Put(p)
+	n, err := io.CopyBuffer(w, io.LimitReader(resp.Body, s.lim.download+1), *p)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("GET all.zip: %w", err)
 	}
@@ -303,6 +619,7 @@ func (s *Source) poll(ctx context.Context, st state, start time.Time) (SyncResul
 	// Every record is fetched before the first write, so a fetch error leaves the database as
 	// it was and the writes that follow mark the data pending for milliseconds, not seconds.
 	recs := make([]record, 0, len(changes))
+	parser := newRecordParser()
 	for _, c := range changes {
 		b, found, err := s.fetch(ctx, c.id)
 		if err != nil {
@@ -316,7 +633,7 @@ func (s *Source) poll(ctx context.Context, st state, start time.Time) (SyncResul
 		}
 		r := record{id: c.id, defect: fmt.Sprintf("record is over %d bytes", maxRecord)}
 		if len(b) <= maxRecord {
-			r = parseRecord(b, c.id, s.dir)
+			r = parser.parse(b, c.id, s.dir)
 		}
 		if !r.modified.IsZero() && r.modified.Before(c.at) {
 			hold(c.at)
@@ -493,11 +810,15 @@ func (b *stallBody) Close() error {
 // write stores one batch of records in one transaction that also bumps the generation. A
 // record's modified time is stored no later than start, the sync's start.
 func (s *Source) write(ctx context.Context, batch []record, start time.Time, res *SyncResult) error {
+	return s.writeBatch(ctx, batch, start, res, false)
+}
+
+func (s *Source) writeBatch(ctx context.Context, batch []record, start time.Time, res *SyncResult, fresh bool) error {
 	if len(batch) == 0 {
 		return nil
 	}
 	eco := string(s.eco)
-	written := map[string]int{}
+	var cntAdvisory, cntWithdrawn, cntDefective, cntSwept, cntOlder int
 	s.syncing.Store(true)
 	s.invalidateCache()
 	defer func() {
@@ -505,20 +826,201 @@ func (s *Source) write(ctx context.Context, batch []record, start time.Time, res
 		s.syncing.Store(false)
 	}()
 	err := s.db.Write(ctx, func(tx store.Tx) error {
-		stmts := map[string]*sql.Stmt{}
-		for _, q := range []string{upsertAdvisory, insertAffected, upsertDefective, insertDefectPkg, copyDefectPkgs,
-			storedNewest, deleteAdvisory, deleteAffected, deleteDefective, deleteDefectPkgs} {
+		cntAdvisory, cntWithdrawn, cntDefective, cntSwept, cntOlder = 0, 0, 0, 0, 0
+		var encBuf [512]byte
+		scratch := encBuf[:0]
+
+		if fresh {
+			var (
+				stAdvMulti  *sql.Stmt
+				stAdvSingle *sql.Stmt
+				stAffMulti  *sql.Stmt
+				stAffSingle *sql.Stmt
+				stDef       *sql.Stmt
+				stDefPkg    *sql.Stmt
+			)
+			advArgs := make([]any, 0, multiInsertRows*8)
+			affArgs := make([]any, 0, multiInsertRows*4)
+			flushAdv := func() error {
+				if len(advArgs) == 0 {
+					return nil
+				}
+				if len(advArgs) == multiInsertRows*8 {
+					if stAdvMulti == nil {
+						var err error
+						if stAdvMulti, err = tx.Prepare(insertAdvisoryMulti); err != nil {
+							return err
+						}
+					}
+					if _, err := stAdvMulti.Exec(advArgs...); err != nil {
+						return err
+					}
+					advArgs = advArgs[:0]
+					return nil
+				}
+				if stAdvSingle == nil {
+					var err error
+					if stAdvSingle, err = tx.Prepare(upsertAdvisory); err != nil {
+						return err
+					}
+				}
+				for i := 0; i < len(advArgs); i += 8 {
+					if _, err := stAdvSingle.Exec(advArgs[i : i+8]...); err != nil {
+						return err
+					}
+				}
+				advArgs = advArgs[:0]
+				return nil
+			}
+			flushAff := func() error {
+				if len(affArgs) == 0 {
+					return nil
+				}
+				if len(affArgs) == multiInsertRows*4 {
+					if stAffMulti == nil {
+						var err error
+						if stAffMulti, err = tx.Prepare(insertAffectedMulti); err != nil {
+							return err
+						}
+					}
+					if _, err := stAffMulti.Exec(affArgs...); err != nil {
+						return err
+					}
+					affArgs = affArgs[:0]
+					return nil
+				}
+				if stAffSingle == nil {
+					var err error
+					if stAffSingle, err = tx.Prepare(insertAffected); err != nil {
+						return err
+					}
+				}
+				for i := 0; i < len(affArgs); i += 4 {
+					if _, err := stAffSingle.Exec(affArgs[i : i+4]...); err != nil {
+						return err
+					}
+				}
+				affArgs = affArgs[:0]
+				return nil
+			}
+
+			for i := range batch {
+				r := &batch[i]
+				if r.modified.After(start) {
+					r.modified = start
+				}
+				if r.defect != "" {
+					if stDef == nil {
+						var err error
+						if stDef, err = tx.Prepare(upsertDefective); err != nil {
+							return err
+						}
+					}
+					if _, err := stDef.Exec(eco, r.id, unixNano(r.modified), r.defect); err != nil {
+						return fmt.Errorf("record %s: %w", r.id, err)
+					}
+					if len(r.affected) > 0 {
+						if stDefPkg == nil {
+							var err error
+							if stDefPkg, err = tx.Prepare(insertDefectPkg); err != nil {
+								return err
+							}
+						}
+						for _, a := range r.affected {
+							if _, err := stDefPkg.Exec(eco, a.pkg, r.id); err != nil {
+								return fmt.Errorf("record %s: %w", r.id, err)
+							}
+						}
+					}
+					cntDefective++
+					continue
+				}
+				var alStr string
+				if len(r.aliases) == 0 {
+					alStr = "[]"
+				} else {
+					var err error
+					scratch, err = appendEncodedAliases(scratch, r.aliases)
+					if err != nil {
+						return fmt.Errorf("record %s: %w", r.id, err)
+					}
+					alStr = string(scratch)
+				}
+				var withdrawn any
+				if !r.withdrawn.IsZero() {
+					withdrawn = r.withdrawn.UnixNano()
+					cntWithdrawn++
+				} else {
+					cntAdvisory++
+				}
+				advArgs = append(advArgs, eco, r.id, r.modified.UnixNano(), withdrawn,
+					classNames[r.class], severityNames[r.severity], r.summary, alStr)
+				if len(advArgs) == multiInsertRows*8 {
+					if err := flushAdv(); err != nil {
+						return fmt.Errorf("record %s: %w", r.id, err)
+					}
+				}
+				for _, a := range r.affected {
+					var err error
+					scratch, err = appendEncodedSet(scratch, a.set)
+					if err != nil {
+						return fmt.Errorf("record %s: %w", r.id, err)
+					}
+					affArgs = append(affArgs, eco, a.pkg, r.id, string(scratch))
+					if len(affArgs) == multiInsertRows*4 {
+						if err := flushAff(); err != nil {
+							return fmt.Errorf("record %s: %w", r.id, err)
+						}
+					}
+				}
+			}
+			if err := flushAdv(); err != nil {
+				return err
+			}
+			if err := flushAff(); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(bumpGen, eco); err != nil {
+				return err
+			}
+			_, err := tx.Exec(markPending, eco)
+			return err
+		}
+
+		var (
+			stUpsertAdv    *sql.Stmt
+			stInsertAff    *sql.Stmt
+			stUpsertDef    *sql.Stmt
+			stInsertDefPkg *sql.Stmt
+			stCopyDefPkgs  *sql.Stmt
+			stStoredNewest *sql.Stmt
+			stDelAdv       *sql.Stmt
+			stDelAff       *sql.Stmt
+			stDelDef       *sql.Stmt
+			stDelDefPkgs   *sql.Stmt
+		)
+		prep := func(dst **sql.Stmt, q string) (*sql.Stmt, error) {
+			if *dst != nil {
+				return *dst, nil
+			}
 			st, err := tx.Prepare(q)
+			if err != nil {
+				return nil, err
+			}
+			*dst = st
+			return st, nil
+		}
+		execLazy := func(dst **sql.Stmt, q string, args ...any) error {
+			st, err := prep(dst, q)
 			if err != nil {
 				return err
 			}
-			stmts[q] = st
-		}
-		exec := func(q string, args ...any) error {
-			_, err := stmts[q].Exec(args...)
+			_, err = st.Exec(args...)
 			return err
 		}
-		for _, r := range batch {
+
+		for i := range batch {
+			r := batch[i]
 			// A feed time after start is stored as start, so a later revision of the record,
 			// dated honestly, still replaces it.
 			if r.modified.After(start) {
@@ -528,34 +1030,81 @@ func (s *Source) write(ctx context.Context, batch []record, start time.Time, res
 				// A body older than the stored revision, such as a stale cached copy, never
 				// replaces it. A poll holds its cursor for it and fetches it again. A stored
 				// time after start, which only an older version wrote, is not trusted.
+				st, err := prep(&stStoredNewest, storedNewest)
+				if err != nil {
+					return err
+				}
 				var stored int64
-				if err := stmts[storedNewest].QueryRow(eco, r.id).Scan(&stored); err != nil {
+				if err := st.QueryRow(eco, r.id).Scan(&stored); err != nil {
 					return fmt.Errorf("record %s: %w", r.id, err)
 				}
 				if stored > r.modified.UnixNano() && stored <= start.UnixNano() {
-					written["older"]++
+					cntOlder++
 					continue
 				}
 			}
 			var err error
 			switch {
 			case r.gone:
-				err = errors.Join(exec(deleteAdvisory, eco, r.id), exec(deleteAffected, eco, r.id),
-					exec(deleteDefective, eco, r.id), exec(deleteDefectPkgs, eco, r.id))
-				written["swept"]++
-			case r.defect != "":
-				err = errors.Join(exec(upsertDefective, eco, r.id, unixNano(r.modified), r.defect),
-					exec(copyDefectPkgs, eco, r.id))
-				for _, a := range r.affected {
-					err = errors.Join(err, exec(insertDefectPkg, eco, a.pkg, r.id))
+				if err = execLazy(&stDelAdv, deleteAdvisory, eco, r.id); err == nil {
+					if err = execLazy(&stDelAff, deleteAffected, eco, r.id); err == nil {
+						if err = execLazy(&stDelDef, deleteDefective, eco, r.id); err == nil {
+							err = execLazy(&stDelDefPkgs, deleteDefectPkgs, eco, r.id)
+						}
+					}
 				}
-				written["defective"]++
+				cntSwept++
+			case r.defect != "":
+				if err = execLazy(&stUpsertDef, upsertDefective, eco, r.id, unixNano(r.modified), r.defect); err == nil {
+					err = execLazy(&stCopyDefPkgs, copyDefectPkgs, eco, r.id)
+				}
+				for _, a := range r.affected {
+					if err != nil {
+						break
+					}
+					err = execLazy(&stInsertDefPkg, insertDefectPkg, eco, a.pkg, r.id)
+				}
+				cntDefective++
 			default:
-				err = s.writeAdvisory(exec, r)
-				if r.withdrawn.IsZero() {
-					written["advisory"]++
+				var alStr string
+				if len(r.aliases) == 0 {
+					alStr = "[]"
 				} else {
-					written["withdrawn"]++
+					scratch, err = appendEncodedAliases(scratch, r.aliases)
+					if err == nil {
+						alStr = string(scratch)
+					}
+				}
+				var withdrawn any
+				if !r.withdrawn.IsZero() {
+					withdrawn = r.withdrawn.UnixNano()
+				}
+				if err == nil {
+					err = execLazy(&stUpsertAdv, upsertAdvisory, eco, r.id, r.modified.UnixNano(), withdrawn,
+						classNames[r.class], severityNames[r.severity], r.summary, alStr)
+				}
+				if err == nil {
+					err = execLazy(&stDelAff, deleteAffected, eco, r.id)
+				}
+				if err == nil {
+					err = execLazy(&stDelDef, deleteDefective, eco, r.id)
+				}
+				if err == nil {
+					err = execLazy(&stDelDefPkgs, deleteDefectPkgs, eco, r.id)
+				}
+				for _, a := range r.affected {
+					if err != nil {
+						break
+					}
+					scratch, err = appendEncodedSet(scratch, a.set)
+					if err == nil {
+						err = execLazy(&stInsertAff, insertAffected, eco, a.pkg, r.id, string(scratch))
+					}
+				}
+				if r.withdrawn.IsZero() {
+					cntAdvisory++
+				} else {
+					cntWithdrawn++
 				}
 			}
 			if err != nil {
@@ -572,43 +1121,20 @@ func (s *Source) write(ctx context.Context, batch []record, start time.Time, res
 		return err
 	}
 	res.Commits++
-	for k, n := range written {
-		res.Written[k] += n
+	if cntAdvisory > 0 {
+		res.Written["advisory"] += cntAdvisory
 	}
-	return nil
-}
-
-func (s *Source) writeAdvisory(exec func(string, ...any) error, r record) error {
-	eco := string(s.eco)
-	aliases := r.aliases
-	if aliases == nil {
-		aliases = []string{}
+	if cntWithdrawn > 0 {
+		res.Written["withdrawn"] += cntWithdrawn
 	}
-	al, err := json.Marshal(aliases)
-	if err != nil {
-		return err
+	if cntDefective > 0 {
+		res.Written["defective"] += cntDefective
 	}
-	var withdrawn any
-	if !r.withdrawn.IsZero() {
-		withdrawn = r.withdrawn.UnixNano()
+	if cntSwept > 0 {
+		res.Written["swept"] += cntSwept
 	}
-	err = errors.Join(
-		exec(upsertAdvisory, eco, r.id, r.modified.UnixNano(), withdrawn,
-			classNames[r.class], severityNames[r.severity], r.summary, string(al)),
-		exec(deleteAffected, eco, r.id),
-		exec(deleteDefective, eco, r.id),
-		exec(deleteDefectPkgs, eco, r.id))
-	if err != nil {
-		return err
-	}
-	for _, a := range r.affected {
-		set, err := encodeSet(a.set)
-		if err != nil {
-			return err
-		}
-		if err := exec(insertAffected, eco, a.pkg, r.id, set); err != nil {
-			return err
-		}
+	if cntOlder > 0 {
+		res.Written["older"] += cntOlder
 	}
 	return nil
 }

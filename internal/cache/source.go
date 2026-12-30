@@ -89,14 +89,21 @@ func (s *source) Read(ctx context.Context, ref core.UpstreamRef) (adapter.RawDoc
 	if n := s.reads.Add(1); n > int64(s.budget.Docs) {
 		return adapter.RawDocument{}, fmt.Errorf("%w: read %d of %d documents", ErrBudget, n, s.budget.Docs)
 	}
-	u, err := s.c.resolve(s.repo, ref.Path)
-	if err != nil {
-		return adapter.RawDocument{}, err
+	var u *url.URL
+	if fastValidRelPath(ref.Path) {
+		if _, ok := s.c.repos[s.repo]; !ok {
+			return adapter.RawDocument{}, fmt.Errorf("cache: unknown repository %q", s.repo)
+		}
+	} else {
+		var err error
+		if u, err = s.c.resolve(s.repo, ref.Path); err != nil {
+			return adapter.RawDocument{}, err
+		}
 	}
 	key := refKey(ref)
 	limit := s.budget.DocBytes
 	if s.ttl > 0 {
-		m, stored, err := s.c.metadata(ctx, s.repo, key)
+		m, body, hasBody, stored, err := s.c.metadataWithBody(ctx, s.repo, key)
 		if err != nil {
 			return adapter.RawDocument{}, err
 		}
@@ -104,20 +111,59 @@ func (s *source) Read(ctx context.Context, ref core.UpstreamRef) (adapter.RawDoc
 			if m.size > limit {
 				return adapter.RawDocument{}, fmt.Errorf("%w: document of %d bytes, cap %d", ErrBudget, m.size, limit)
 			}
-			if body, ok := s.c.metaBlobs.get(m.blob); ok {
+			if hasBody {
 				return adapter.RawDocument{Header: m.header, Body: body, Gen: m.gen, Digest: [32]byte(m.blob)}, nil
 			}
 			return s.c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", s.repo, limit, s.ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
 				return s.c.load(ctx, m, limit)
 			})
 		}
+		if u == nil {
+			var err error
+			if u, err = s.c.resolve(s.repo, ref.Path); err != nil {
+				return adapter.RawDocument{}, err
+			}
+		}
 		return s.c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", s.repo, limit, s.ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
 			return s.c.fetchAndSave(ctx, s.repo, key, u, ref.Header, limit, m, stored)
 		})
 	}
+	if u == nil {
+		var err error
+		if u, err = s.c.resolve(s.repo, ref.Path); err != nil {
+			return adapter.RawDocument{}, err
+		}
+	}
 	return s.c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", s.repo, limit, s.ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
 		return s.c.read(ctx, s.repo, key, u, ref.Header, limit, s.ttl)
 	})
+}
+
+// fastValidRelPath reports whether p is a plain relative URL path guaranteed to pass join's
+// validation without calling url.Parse or base.JoinPath. Any path containing percent escapes,
+// colons, queries, fragments, or non-standard bytes returns false so resolve validates it.
+func fastValidRelPath(p string) bool {
+	if len(p) == 0 || p[0] == '/' {
+		return false
+	}
+	segStart := 0
+	for i := range len(p) {
+		c := p[i]
+		if c == '/' {
+			seg := p[segStart:i]
+			if seg == "." || seg == ".." {
+				return false
+			}
+			segStart = i + 1
+			continue
+		}
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' ||
+			c == '-' || c == '.' || c == '_' || c == '~' || c == '@' || c == '+' || c == '!') {
+			return false
+		}
+	}
+	seg := p[segStart:]
+	return seg != "." && seg != ".."
 }
 
 // refKey names a document by its path and the request headers that select it, such as the
@@ -185,6 +231,7 @@ type metadataRow struct {
 	blob           blob.Digest
 	size           int64
 	etag, modified string
+	headerJSON     string
 	header         map[string][]string
 	checked        time.Time
 }
@@ -238,14 +285,19 @@ func (c *Cache) stale(ctx context.Context, m metadataRow, stored bool, limit int
 }
 
 func (c *Cache) metadata(ctx context.Context, repo core.RepoID, key string) (metadataRow, bool, error) {
+	m, _, _, found, err := c.metadataWithBody(ctx, repo, key)
+	return m, found, err
+}
+
+func (c *Cache) metadataWithBody(ctx context.Context, repo core.RepoID, key string) (metadataRow, []byte, bool, bool, error) {
 	var m metadataRow
 	var found bool
+	var digest string
 	err := c.db.Read(ctx, func(tx store.Tx) error {
-		var digest, header string
 		var checked int64
 		err := tx.QueryRow(`SELECT gen, blob, size, etag, modified, header, checked_at
 			FROM cache_metadata WHERE repo = ? AND ref = ?`, repo, key).
-			Scan(&m.gen, &digest, &m.size, &m.etag, &m.modified, &header, &checked)
+			Scan(&m.gen, &digest, &m.size, &m.etag, &m.modified, &m.headerJSON, &checked)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -254,12 +306,26 @@ func (c *Cache) metadata(ctx context.Context, repo core.RepoID, key string) (met
 		}
 		found = true
 		m.checked = time.Unix(0, checked)
-		if m.blob, err = blob.ParseDigest(digest); err != nil {
-			return err
-		}
-		return json.Unmarshal([]byte(header), &m.header)
+		return nil
 	})
-	return m, found, err
+	if err != nil || !found {
+		return metadataRow{}, nil, false, false, err
+	}
+	if m.blob, err = blob.ParseDigest(digest); err != nil {
+		return metadataRow{}, nil, false, false, err
+	}
+	body, cachedHeader, hasBody := c.metaBlobs.getWithHeader(m.blob, m.headerJSON)
+	if cachedHeader != nil {
+		m.header = cachedHeader
+		return m, body, hasBody, true, nil
+	}
+	if err := json.Unmarshal([]byte(m.headerJSON), &m.header); err != nil {
+		return metadataRow{}, nil, false, false, err
+	}
+	if hasBody {
+		c.metaBlobs.setHeader(m.blob, m.headerJSON, m.header)
+	}
+	return m, body, hasBody, true, nil
 }
 
 func (c *Cache) load(ctx context.Context, m metadataRow, limit int64) (adapter.RawDocument, error) {
@@ -278,7 +344,7 @@ func (c *Cache) load(ctx context.Context, m metadataRow, limit int64) (adapter.R
 	if _, err := io.ReadFull(r, body); err != nil {
 		return adapter.RawDocument{}, fmt.Errorf("cache: metadata blob %s: %w", m.blob, err)
 	}
-	c.metaBlobs.put(m.blob, body)
+	c.metaBlobs.put(m.blob, body, m.headerJSON, m.header)
 	return adapter.RawDocument{Header: m.header, Body: body, Gen: m.gen, Digest: [32]byte(m.blob)}, nil
 }
 
@@ -319,6 +385,7 @@ func (c *Cache) save(ctx context.Context, repo core.RepoID, key string, resp *ht
 	if err != nil {
 		return adapter.RawDocument{}, err
 	}
+	headerStr := string(header)
 	var gen uint64
 	err = c.db.Write(ctx, func(tx store.Tx) error {
 		var old string
@@ -335,14 +402,14 @@ func (c *Cache) save(ctx context.Context, repo core.RepoID, key string, resp *ht
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (repo, ref) DO UPDATE SET gen = excluded.gen, blob = excluded.blob, size = excluded.size,
 				etag = excluded.etag, modified = excluded.modified, header = excluded.header, checked_at = excluded.checked_at`,
-			repo, key, gen, d.String(), n, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"), string(header), time.Now().UnixNano())
+			repo, key, gen, d.String(), n, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"), headerStr, time.Now().UnixNano())
 		return err
 	})
 	if err != nil {
 		return adapter.RawDocument{}, err
 	}
 	b := body.Bytes()
-	c.metaBlobs.put(d, b)
+	c.metaBlobs.put(d, b, headerStr, resp.Header)
 	return adapter.RawDocument{Header: resp.Header, Body: b, Gen: gen, Digest: [32]byte(d)}, nil
 }
 
@@ -352,14 +419,16 @@ const (
 )
 
 type metaBlobEntry struct {
-	key  blob.Digest
-	body []byte
-	prev *metaBlobEntry
-	next *metaBlobEntry
+	key        blob.Digest
+	body       []byte
+	headerJSON string
+	header     map[string][]string
+	prev       *metaBlobEntry
+	next       *metaBlobEntry
 }
 
 // metaBlobCache is a bounded LRU of immutable content-addressed metadata blobs.
-// Returned slices are read-only and shared across callers per MetadataSource's contract.
+// Returned slices and headers are read-only and shared across callers per MetadataSource's contract.
 type metaBlobCache struct {
 	mu    sync.Mutex
 	items map[blob.Digest]*metaBlobEntry
@@ -382,7 +451,36 @@ func (mc *metaBlobCache) get(d blob.Digest) ([]byte, bool) {
 	return e.body, true
 }
 
-func (mc *metaBlobCache) put(d blob.Digest, body []byte) {
+func (mc *metaBlobCache) getWithHeader(d blob.Digest, headerJSON string) ([]byte, map[string][]string, bool) {
+	mc.mu.Lock()
+	e, ok := mc.items[d]
+	if ok {
+		if e != mc.head {
+			mc.unlink(e)
+			mc.pushFront(e)
+		}
+		var h map[string][]string
+		if e.header != nil && e.headerJSON == headerJSON {
+			h = e.header
+		}
+		body := e.body
+		mc.mu.Unlock()
+		return body, h, true
+	}
+	mc.mu.Unlock()
+	return nil, nil, false
+}
+
+func (mc *metaBlobCache) setHeader(d blob.Digest, headerJSON string, header map[string][]string) {
+	mc.mu.Lock()
+	if e, ok := mc.items[d]; ok {
+		e.headerJSON = headerJSON
+		e.header = header
+	}
+	mc.mu.Unlock()
+}
+
+func (mc *metaBlobCache) put(d blob.Digest, body []byte, headerJSON string, header map[string][]string) {
 	n := int64(len(body))
 	if n > metaBlobCacheMaxEntry {
 		return
@@ -397,6 +495,10 @@ func (mc *metaBlobCache) put(d blob.Digest, body []byte) {
 			mc.unlink(e)
 			mc.pushFront(e)
 		}
+		if header != nil && headerJSON != "" {
+			e.headerJSON = headerJSON
+			e.header = header
+		}
 		return
 	}
 	for mc.size+n > metaBlobCacheMaxBytes && mc.tail != nil {
@@ -405,7 +507,7 @@ func (mc *metaBlobCache) put(d blob.Digest, body []byte) {
 		delete(mc.items, old.key)
 		mc.size -= int64(len(old.body))
 	}
-	e := &metaBlobEntry{key: d, body: body}
+	e := &metaBlobEntry{key: d, body: body, headerJSON: headerJSON, header: header}
 	mc.items[d] = e
 	mc.pushFront(e)
 	mc.size += n

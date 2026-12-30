@@ -3,8 +3,12 @@
 package osv
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -58,10 +62,779 @@ type osvPackage struct {
 	Name      string `json:"name"`
 }
 
+type recordParser struct {
+	br  bytes.Reader
+	dec *jsontext.Decoder
+}
+
+func newRecordParser() *recordParser {
+	p := &recordParser{}
+	p.dec = jsontext.NewDecoder(&p.br, jsontext.AllowDuplicateNames(true))
+	return p
+}
+
 // parseRecord converts the OSV JSON b, served as the record named id, for the OSV ecosystem
 // dir. Only affected entries for dir are kept, under their normalized names. A record that
 // cannot be converted exactly comes back with defect set, never with a guessed range.
 func parseRecord(b []byte, id, dir string) record {
+	p := newRecordParser()
+	return p.parse(b, id, dir)
+}
+
+func (p *recordParser) parse(b []byte, id, dir string) record {
+	if r, ok := p.parseStream(b, id, dir); ok {
+		return r
+	}
+	return parseRecordFallback(b, id, dir)
+}
+
+func isCaseFoldedTopKey(raw []byte) bool {
+	if bytes.IndexByte(raw, '\\') >= 0 {
+		return true
+	}
+	k := raw[1 : len(raw)-1]
+	switch len(k) {
+	case 2:
+		return strings.EqualFold(string(k), "id")
+	case 7:
+		return strings.EqualFold(string(k), "summary") || strings.EqualFold(string(k), "aliases")
+	case 8:
+		return strings.EqualFold(string(k), "modified") || strings.EqualFold(string(k), "affected")
+	case 9:
+		return strings.EqualFold(string(k), "withdrawn")
+	case 17:
+		return strings.EqualFold(string(k), "database_specific")
+	}
+	return false
+}
+
+func isCaseFoldedAffectedKey(raw []byte) bool {
+	if bytes.IndexByte(raw, '\\') >= 0 {
+		return true
+	}
+	k := raw[1 : len(raw)-1]
+	switch len(k) {
+	case 6:
+		return strings.EqualFold(string(k), "ranges")
+	case 7:
+		return strings.EqualFold(string(k), "package")
+	case 8:
+		return strings.EqualFold(string(k), "versions")
+	}
+	return false
+}
+
+func isCaseFoldedPackageKey(raw []byte) bool {
+	if bytes.IndexByte(raw, '\\') >= 0 {
+		return true
+	}
+	k := raw[1 : len(raw)-1]
+	switch len(k) {
+	case 4:
+		return strings.EqualFold(string(k), "name")
+	case 9:
+		return strings.EqualFold(string(k), "ecosystem")
+	}
+	return false
+}
+
+func isCaseFoldedRangeKey(raw []byte) bool {
+	if bytes.IndexByte(raw, '\\') >= 0 {
+		return true
+	}
+	k := raw[1 : len(raw)-1]
+	switch len(k) {
+	case 4:
+		return strings.EqualFold(string(k), "type")
+	case 6:
+		return strings.EqualFold(string(k), "events")
+	}
+	return false
+}
+
+// parseStream decodes standard OSV JSON without reflection using jsontext.Decoder, skipping
+// unused fields in zero allocations. Any syntax error, unexpected JSON type, case-folded or
+// escaped key, or schema defect returns ok=false so parseRecordFallback runs the exact
+// encoding/json path and defect handling.
+func (p *recordParser) parseStream(b []byte, id, dir string) (record, bool) {
+	p.br.Reset(b)
+	p.dec.Reset(&p.br, jsontext.AllowDuplicateNames(true))
+	dec := p.dec
+
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return record{}, false
+	}
+
+	eco := ecosystem(dir)
+	var (
+		idMatched    bool
+		hasID        bool
+		modified     time.Time
+		hasModified  bool
+		withdrawn    time.Time
+		hasWithdrawn bool
+		summary      string
+		aliases      []string
+		sev          = core.SeverityUnrated
+		affs         []affected
+	)
+
+	for dec.PeekKind() != '}' {
+		rawKey, err := dec.ReadValue()
+		if err != nil || len(rawKey) < 2 || rawKey[0] != '"' {
+			return record{}, false
+		}
+		switch string(rawKey) {
+		case `"id"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return record{}, false
+				}
+				hasID = true
+				idMatched = id == ""
+				continue
+			}
+			rawVal, err := dec.ReadValue()
+			if err != nil || len(rawVal) < 2 || rawVal[0] != '"' || bytes.IndexByte(rawVal, '\\') >= 0 {
+				return record{}, false
+			}
+			hasID = true
+			idMatched = string(rawVal[1:len(rawVal)-1]) == id
+		case `"modified"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return record{}, false
+				}
+				hasModified = false
+				continue
+			}
+			rawVal, err := dec.ReadValue()
+			if err != nil || len(rawVal) < 2 || rawVal[0] != '"' || bytes.IndexByte(rawVal, '\\') >= 0 {
+				return record{}, false
+			}
+			t, err := time.Parse(time.RFC3339Nano, string(rawVal[1:len(rawVal)-1]))
+			if err != nil {
+				return record{}, false
+			}
+			modified = t
+			hasModified = true
+		case `"withdrawn"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return record{}, false
+				}
+				hasWithdrawn = false
+				withdrawn = time.Time{}
+				continue
+			}
+			rawVal, err := dec.ReadValue()
+			if err != nil || len(rawVal) < 2 || rawVal[0] != '"' || bytes.IndexByte(rawVal, '\\') >= 0 {
+				return record{}, false
+			}
+			inner := rawVal[1 : len(rawVal)-1]
+			if len(inner) == 0 {
+				hasWithdrawn = false
+				withdrawn = time.Time{}
+				continue
+			}
+			t, err := time.Parse(time.RFC3339Nano, string(inner))
+			if err != nil {
+				return record{}, false
+			}
+			withdrawn = t
+			hasWithdrawn = true
+		case `"summary"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return record{}, false
+				}
+				summary = ""
+				continue
+			}
+			if dec.PeekKind() != '"' {
+				return record{}, false
+			}
+			t, err := dec.ReadToken()
+			if err != nil {
+				return record{}, false
+			}
+			summary = t.String()
+		case `"aliases"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return record{}, false
+				}
+				aliases = nil
+				continue
+			}
+			if dec.PeekKind() != '[' {
+				return record{}, false
+			}
+			if _, err := dec.ReadToken(); err != nil {
+				return record{}, false
+			}
+			al := []string{}
+			for dec.PeekKind() != ']' {
+				if dec.PeekKind() == 'n' {
+					if err := dec.SkipValue(); err != nil {
+						return record{}, false
+					}
+					al = append(al, "")
+					continue
+				}
+				if dec.PeekKind() != '"' {
+					return record{}, false
+				}
+				t, err := dec.ReadToken()
+				if err != nil {
+					return record{}, false
+				}
+				al = append(al, t.String())
+			}
+			if _, err := dec.ReadToken(); err != nil {
+				return record{}, false
+			}
+			aliases = al
+		case `"database_specific"`:
+			if dec.PeekKind() != '{' {
+				if err := dec.SkipValue(); err != nil {
+					return record{}, false
+				}
+				sev = core.SeverityUnrated
+				continue
+			}
+			s, ok := parseDatabaseSpecificSeverity(dec)
+			if !ok {
+				return record{}, false
+			}
+			sev = s
+		case `"affected"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return record{}, false
+				}
+				affs = nil
+				continue
+			}
+			if dec.PeekKind() != '[' {
+				return record{}, false
+			}
+			parsedAffs, ok := parseAffectedArray(dec, dir, eco)
+			if !ok {
+				return record{}, false
+			}
+			affs = parsedAffs
+		default:
+			if isCaseFoldedTopKey(rawKey) {
+				return record{}, false
+			}
+			if err := dec.SkipValue(); err != nil {
+				return record{}, false
+			}
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return record{}, false
+	}
+	if _, err := dec.ReadToken(); err != io.EOF {
+		return record{}, false
+	}
+	if !hasModified || !hasID || !idMatched {
+		return record{}, false
+	}
+
+	r := record{
+		id:       id,
+		modified: modified,
+		summary:  summary,
+		aliases:  aliases,
+		class:    core.Vulnerability,
+		severity: sev,
+	}
+	if strings.HasPrefix(id, "MAL-") {
+		r.class = core.Malware
+	}
+	if hasWithdrawn {
+		r.withdrawn = withdrawn
+		return r, true
+	}
+	switch len(affs) {
+	case 0:
+	case 1:
+		if len(affs[0].set.Exact) > 0 || len(affs[0].set.Ranges) > 0 {
+			r.affected = affs
+		}
+	default:
+		// Merge multiple affected entries for the same normalized package and sort by name.
+		slices.SortStableFunc(affs, func(a, b affected) int { return cmp.Compare(a.pkg, b.pkg) })
+		merged := affs[:0]
+		for i := range affs {
+			if len(merged) > 0 && merged[len(merged)-1].pkg == affs[i].pkg {
+				dst := &merged[len(merged)-1].set
+				dst.Exact = append(dst.Exact, affs[i].set.Exact...)
+				dst.Ranges = append(dst.Ranges, affs[i].set.Ranges...)
+			} else {
+				merged = append(merged, affs[i])
+			}
+		}
+		out := merged[:0]
+		for i := range merged {
+			if len(merged[i].set.Exact) > 0 || len(merged[i].set.Ranges) > 0 {
+				out = append(out, merged[i])
+			}
+		}
+		r.affected = out
+	}
+	return r, true
+}
+
+func parseDatabaseSpecificSeverity(dec *jsontext.Decoder) (core.Severity, bool) {
+	if _, err := dec.ReadToken(); err != nil {
+		return core.SeverityUnrated, false
+	}
+	sev := core.SeverityUnrated
+	for dec.PeekKind() != '}' {
+		rawKey, err := dec.ReadValue()
+		if err != nil || len(rawKey) < 2 || rawKey[0] != '"' {
+			return core.SeverityUnrated, false
+		}
+		isSev := string(rawKey) == `"severity"`
+		if !isSev && len(rawKey) == len(`"severity"`) && bytes.IndexByte(rawKey, '\\') < 0 {
+			isSev = strings.EqualFold(string(rawKey[1:len(rawKey)-1]), "severity")
+		} else if !isSev && bytes.IndexByte(rawKey, '\\') >= 0 {
+			return core.SeverityUnrated, false
+		}
+		if !isSev {
+			if err := dec.SkipValue(); err != nil {
+				return core.SeverityUnrated, false
+			}
+			continue
+		}
+		if dec.PeekKind() != '"' {
+			if err := dec.SkipValue(); err != nil {
+				return core.SeverityUnrated, false
+			}
+			sev = core.SeverityUnrated
+			continue
+		}
+		rawVal, err := dec.ReadValue()
+		if err != nil || len(rawVal) < 2 || rawVal[0] != '"' || bytes.IndexByte(rawVal, '\\') >= 0 {
+			return core.SeverityUnrated, false
+		}
+		sev = parseSeverityBytes(rawVal[1 : len(rawVal)-1])
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return core.SeverityUnrated, false
+	}
+	return sev, true
+}
+
+func parseSeverityBytes(b []byte) core.Severity {
+	switch len(b) {
+	case 3:
+		if strings.EqualFold(string(b), "LOW") {
+			return core.SeverityLow
+		}
+	case 4:
+		if strings.EqualFold(string(b), "HIGH") {
+			return core.SeverityHigh
+		}
+	case 6:
+		if strings.EqualFold(string(b), "MEDIUM") {
+			return core.SeverityMedium
+		}
+	case 8:
+		if strings.EqualFold(string(b), "MODERATE") {
+			return core.SeverityMedium
+		}
+		if strings.EqualFold(string(b), "CRITICAL") {
+			return core.SeverityCritical
+		}
+	}
+	return core.SeverityUnrated
+}
+
+func parseAffectedArray(dec *jsontext.Decoder, dir string, eco core.Ecosystem) ([]affected, bool) {
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, false
+	}
+	var out []affected
+	for dec.PeekKind() != ']' {
+		if dec.PeekKind() == 'n' {
+			if err := dec.SkipValue(); err != nil {
+				return nil, false
+			}
+			continue
+		}
+		if dec.PeekKind() != '{' {
+			return nil, false
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, false
+		}
+		var (
+			pkgSeen  bool
+			ecoMatch bool
+			pkgName  string
+			versions []string
+			ranges   []core.VersionRange
+		)
+		for dec.PeekKind() != '}' {
+			rawKey, err := dec.ReadValue()
+			if err != nil || len(rawKey) < 2 || rawKey[0] != '"' {
+				return nil, false
+			}
+			switch string(rawKey) {
+			case `"package"`:
+				if dec.PeekKind() == 'n' {
+					if err := dec.SkipValue(); err != nil {
+						return nil, false
+					}
+					continue
+				}
+				if dec.PeekKind() != '{' {
+					return nil, false
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return nil, false
+				}
+				ecoMatch = false
+				pkgName = ""
+				for dec.PeekKind() != '}' {
+					pk, err := dec.ReadValue()
+					if err != nil || len(pk) < 2 || pk[0] != '"' {
+						return nil, false
+					}
+					switch string(pk) {
+					case `"ecosystem"`:
+						if dec.PeekKind() == 'n' {
+							if err := dec.SkipValue(); err != nil {
+								return nil, false
+							}
+							ecoMatch = false
+							continue
+						}
+						rv, err := dec.ReadValue()
+						if err != nil || len(rv) < 2 || rv[0] != '"' || bytes.IndexByte(rv, '\\') >= 0 {
+							return nil, false
+						}
+						ecoMatch = inEcosystemBytes(rv[1:len(rv)-1], dir)
+					case `"name"`:
+						if dec.PeekKind() == 'n' {
+							if err := dec.SkipValue(); err != nil {
+								return nil, false
+							}
+							pkgName = ""
+							continue
+						}
+						if dec.PeekKind() != '"' {
+							return nil, false
+						}
+						t, err := dec.ReadToken()
+						if err != nil {
+							return nil, false
+						}
+						pkgName = t.String()
+					default:
+						if isCaseFoldedPackageKey(pk) {
+							return nil, false
+						}
+						if err := dec.SkipValue(); err != nil {
+							return nil, false
+						}
+					}
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return nil, false
+				}
+				pkgSeen = true
+			case `"versions"`:
+				if (pkgSeen && !ecoMatch) || dec.PeekKind() == 'n' {
+					if err := dec.SkipValue(); err != nil {
+						return nil, false
+					}
+					if !pkgSeen || ecoMatch {
+						versions = nil
+					}
+					continue
+				}
+				if dec.PeekKind() != '[' {
+					return nil, false
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return nil, false
+				}
+				var vs []string
+				for dec.PeekKind() != ']' {
+					if dec.PeekKind() == 'n' {
+						if err := dec.SkipValue(); err != nil {
+							return nil, false
+						}
+						vs = append(vs, "")
+						continue
+					}
+					if dec.PeekKind() != '"' {
+						return nil, false
+					}
+					t, err := dec.ReadToken()
+					if err != nil {
+						return nil, false
+					}
+					vs = append(vs, t.String())
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return nil, false
+				}
+				versions = vs
+			case `"ranges"`:
+				if (pkgSeen && !ecoMatch) || dec.PeekKind() == 'n' {
+					if err := dec.SkipValue(); err != nil {
+						return nil, false
+					}
+					if !pkgSeen || ecoMatch {
+						ranges = nil
+					}
+					continue
+				}
+				if dec.PeekKind() != '[' {
+					return nil, false
+				}
+				rgs, ok := parseRangesArray(dec, eco)
+				if !ok {
+					return nil, false
+				}
+				ranges = rgs
+			default:
+				if isCaseFoldedAffectedKey(rawKey) {
+					return nil, false
+				}
+				if err := dec.SkipValue(); err != nil {
+					return nil, false
+				}
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, false
+		}
+		if !ecoMatch {
+			continue
+		}
+		if pkgName == "" {
+			return nil, false
+		}
+		name := eco.NormalizeName(pkgName)
+		out = append(out, affected{
+			pkg: name,
+			set: core.VersionSet{Exact: versions, Ranges: ranges},
+		})
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func parseRangesArray(dec *jsontext.Decoder, eco core.Ecosystem) ([]core.VersionRange, bool) {
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, false
+	}
+	var out []core.VersionRange
+	for dec.PeekKind() != ']' {
+		if dec.PeekKind() == 'n' {
+			// A null element decodes to zero range (empty Type -> defective), fall back.
+			return nil, false
+		}
+		if dec.PeekKind() != '{' {
+			return nil, false
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, false
+		}
+		const (
+			rtUnset = 0
+			rtValid = 1
+			rtGit   = 2
+		)
+		rangeType := rtUnset
+		var evRanges []core.VersionRange
+		eventsParsed := false
+		for dec.PeekKind() != '}' {
+			rk, err := dec.ReadValue()
+			if err != nil || len(rk) < 2 || rk[0] != '"' {
+				return nil, false
+			}
+			switch string(rk) {
+			case `"type"`:
+				rv, err := dec.ReadValue()
+				if err != nil || len(rv) < 2 || rv[0] != '"' || bytes.IndexByte(rv, '\\') >= 0 {
+					return nil, false
+				}
+				switch string(rv) {
+				case `"SEMVER"`, `"ECOSYSTEM"`:
+					rangeType = rtValid
+				case `"GIT"`:
+					rangeType = rtGit
+				default:
+					return nil, false
+				}
+			case `"events"`:
+				if rangeType == rtGit {
+					if err := dec.SkipValue(); err != nil {
+						return nil, false
+					}
+					continue
+				}
+				if dec.PeekKind() != '[' {
+					return nil, false
+				}
+				rgs, ok := parseEventsArray(dec, eco)
+				if !ok {
+					return nil, false
+				}
+				evRanges = rgs
+				eventsParsed = true
+			default:
+				if isCaseFoldedRangeKey(rk) {
+					return nil, false
+				}
+				if err := dec.SkipValue(); err != nil {
+					return nil, false
+				}
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, false
+		}
+		switch rangeType {
+		case rtGit:
+			continue
+		case rtValid:
+			if !eventsParsed {
+				return nil, false
+			}
+			out = append(out, evRanges...)
+		default:
+			return nil, false
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func parseEventsArray(dec *jsontext.Decoder, eco core.Ecosystem) ([]core.VersionRange, bool) {
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, false
+	}
+	var out []core.VersionRange
+	var open core.VersionRange
+	hasOpen := false
+	count := 0
+	for dec.PeekKind() != ']' {
+		count++
+		if dec.PeekKind() != '{' {
+			return nil, false
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, false
+		}
+		keys := 0
+		var evKind uint8
+		const (
+			evIntro = 1
+			evFixed = 2
+			evLast  = 3
+		)
+		var val string
+		for dec.PeekKind() != '}' {
+			keys++
+			if keys > 1 {
+				return nil, false
+			}
+			ek, err := dec.ReadValue()
+			if err != nil || len(ek) < 2 || ek[0] != '"' {
+				return nil, false
+			}
+			switch string(ek) {
+			case `"introduced"`:
+				evKind = evIntro
+			case `"fixed"`:
+				evKind = evFixed
+			case `"last_affected"`:
+				evKind = evLast
+			default:
+				return nil, false
+			}
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return nil, false
+				}
+				val = ""
+			} else if dec.PeekKind() == '"' {
+				t, err := dec.ReadToken()
+				if err != nil {
+					return nil, false
+				}
+				val = t.String()
+			} else {
+				return nil, false
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, false
+		}
+		if keys != 1 {
+			return nil, false
+		}
+		switch {
+		case evKind == evIntro && !hasOpen:
+			if val == "0" {
+				val = ""
+			} else if eco == core.Go {
+				val = padGoBound(val)
+			}
+			open = core.VersionRange{Introduced: val}
+			hasOpen = true
+		case evKind == evFixed && hasOpen:
+			if eco == core.Go {
+				val = padGoBound(val)
+			}
+			open.Fixed = val
+			out = append(out, open)
+			hasOpen = false
+		case evKind == evLast && hasOpen:
+			if eco == core.Go {
+				val = padGoBound(val)
+			}
+			open.LastAffected = val
+			out = append(out, open)
+			hasOpen = false
+		default:
+			return nil, false
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, false
+	}
+	if count == 0 {
+		return nil, false
+	}
+	if hasOpen {
+		out = append(out, open)
+	}
+	return out, true
+}
+
+func inEcosystemBytes(eco []byte, dir string) bool {
+	if len(eco) < len(dir) || string(eco[:len(dir)]) != dir {
+		return false
+	}
+	return len(eco) == len(dir) || eco[len(dir)] == ':'
+}
+
+func parseRecordFallback(b []byte, id, dir string) record {
 	var j osvRecord
 	if err := json.Unmarshal(b, &j); err != nil {
 		return defective(b, id, dir, time.Time{}, "json: "+err.Error())
@@ -299,13 +1072,108 @@ type rangeJSON struct {
 	LastAffected string `json:"last_affected,omitempty"`
 }
 
-func encodeSet(s core.VersionSet) (string, error) {
-	j := setJSON{Exact: s.Exact}
-	for _, r := range s.Ranges {
-		j.Ranges = append(j.Ranges, rangeJSON(r))
+func appendJSONString(buf []byte, s string) ([]byte, error) {
+	for i := range len(s) {
+		c := s[i]
+		if c < 0x20 || c >= 0x7f || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			b, err := json.Marshal(s)
+			if err != nil {
+				return buf, err
+			}
+			return append(buf, b...), nil
+		}
 	}
-	b, err := json.Marshal(j)
-	return string(b), err
+	buf = append(buf, '"')
+	buf = append(buf, s...)
+	buf = append(buf, '"')
+	return buf, nil
+}
+
+func appendEncodedAliases(buf []byte, aliases []string) ([]byte, error) {
+	buf = append(buf[:0], '[')
+	for i, a := range aliases {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		var err error
+		if buf, err = appendJSONString(buf, a); err != nil {
+			return buf, err
+		}
+	}
+	buf = append(buf, ']')
+	return buf, nil
+}
+
+func appendEncodedSet(buf []byte, s core.VersionSet) ([]byte, error) {
+	buf = append(buf[:0], '{')
+	wrote := false
+	if len(s.Exact) > 0 {
+		buf = append(buf, `"versions":[`...)
+		for i, v := range s.Exact {
+			if i > 0 {
+				buf = append(buf, ',')
+			}
+			var err error
+			if buf, err = appendJSONString(buf, v); err != nil {
+				return buf, err
+			}
+		}
+		buf = append(buf, ']')
+		wrote = true
+	}
+	if len(s.Ranges) > 0 {
+		if wrote {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, `"ranges":[`...)
+		for i, r := range s.Ranges {
+			if i > 0 {
+				buf = append(buf, ',')
+			}
+			buf = append(buf, '{')
+			rf := false
+			var err error
+			if r.Introduced != "" {
+				buf = append(buf, `"introduced":`...)
+				if buf, err = appendJSONString(buf, r.Introduced); err != nil {
+					return buf, err
+				}
+				rf = true
+			}
+			if r.Fixed != "" {
+				if rf {
+					buf = append(buf, ',')
+				}
+				buf = append(buf, `"fixed":`...)
+				if buf, err = appendJSONString(buf, r.Fixed); err != nil {
+					return buf, err
+				}
+				rf = true
+			}
+			if r.LastAffected != "" {
+				if rf {
+					buf = append(buf, ',')
+				}
+				buf = append(buf, `"last_affected":`...)
+				if buf, err = appendJSONString(buf, r.LastAffected); err != nil {
+					return buf, err
+				}
+			}
+			buf = append(buf, '}')
+		}
+		buf = append(buf, ']')
+	}
+	buf = append(buf, '}')
+	return buf, nil
+}
+
+func encodeSet(s core.VersionSet) (string, error) {
+	var stackBuf [256]byte
+	b, err := appendEncodedSet(stackBuf[:0], s)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 func decodeSet(s string) (core.VersionSet, error) {
