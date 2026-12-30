@@ -492,3 +492,60 @@ func loadRecordedFixture(t *testing.T, escapedMod string) adaptertest.Fixture {
 		Others:  others,
 	}
 }
+
+func TestTimestampedVersionList(t *testing.T) {
+	a := gomod.Adapter{}
+	ctx := t.Context()
+	listBody := []byte("v1.0.0 2023-01-02T03:04:05Z\nv1.1.0 2024-02-03T04:05:06Z\nv1.2.0\t2025-03-04T05:06:07Z\n")
+	src := adaptertest.Source{
+		"example.com/mod/@v/list": {Body: listBody},
+	}
+
+	// /@v/list parses bare version tokens so advisory withholding matches and output omits blocked versions.
+	listReq, err := a.Parse(core.Inbound{Method: "GET", Path: "example.com/mod/@v/list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listIdx, err := a.Index(ctx, listReq, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotVers := listIdx.Versions()
+	wantVers := []string{"v1.0.0", "v1.1.0", "v1.2.0"}
+	if len(gotVers) != len(wantVers) {
+		t.Fatalf("Versions() = %v, want %v", gotVers, wantVers)
+	}
+	for i, w := range wantVers {
+		if gotVers[i].Version != w {
+			t.Fatalf("Versions()[%d] = %q, want %q", i, gotVers[i].Version, w)
+		}
+	}
+	resp, err := listIdx.Render(adapter.View{
+		Withheld: func(v core.VersionRef) bool { return v.Version == "v1.2.0" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(resp.Body) != "v1.0.0\nv1.1.0\n" {
+		t.Fatalf("list Render = %q, want %q", resp.Body, "v1.0.0\nv1.1.0\n")
+	}
+
+	// /@latest strips timestamps and selects the newest allowed release.
+	latestReq, err := a.Parse(core.Inbound{Method: "GET", Path: "example.com/mod/@latest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	latestIdx, err := a.Index(ctx, latestReq, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latestResp, err := latestIdx.Render(adapter.View{
+		Withheld: func(v core.VersionRef) bool { return v.Version == "v1.2.0" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(latestResp.Body) != `{"Version":"v1.1.0"}` {
+		t.Fatalf("latest Render = %q, want %q", latestResp.Body, `{"Version":"v1.1.0"}`)
+	}
+}

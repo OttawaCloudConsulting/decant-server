@@ -112,7 +112,10 @@ func runClient(ctx context.Context, args []string) error {
 				if *duringLoad {
 					name = "BenchmarkClientRun/go/decant-during-load"
 				}
-				extra := []string{fmt.Sprintf("%d peak-rss-bytes/op", peakRSS)}
+				var extra []string
+				if peakRSS > 0 {
+					extra = append(extra, fmt.Sprintf("%d peak-rss-bytes/op", peakRSS))
+				}
 				if *duringLoad {
 					extra = append(extra, fmt.Sprintf("# feed=%s", feedState))
 				}
@@ -273,35 +276,45 @@ func runGoDecantRound(ctx context.Context, project, decantBin, edition, osvMirro
 
 	// Wait for gateway listener and (unless duringLoad) for Go OSV feed == complete.
 	var feedState string
+	pollFeed := func() (string, bool) {
+		if edition == "desktop" {
+			return checkDesktopFeed(gatewayURL)
+		}
+		return checkServerFeed("http://" + apiAddr)
+	}
+	pollInterval := 100 * time.Millisecond
+	if duringLoad {
+		pollInterval = 10 * time.Millisecond
+	}
 	deadline := time.Now().Add(2 * time.Minute)
 	for time.Now().Before(deadline) {
-		if edition == "desktop" {
-			st, ok := checkDesktopFeed(gatewayURL)
-			if ok {
-				feedState = st
-				if duringLoad || st == "complete" {
-					break
-				}
-			}
-		} else {
-			st, ok := checkServerFeed("http://" + apiAddr)
-			if ok {
-				feedState = st
-				if duringLoad || st == "complete" {
-					break
-				}
+		if st, ok := pollFeed(); ok {
+			feedState = st
+			if duringLoad || st == "complete" {
+				break
 			}
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(pollInterval)
 	}
 	if feedState == "" || (!duringLoad && feedState != "complete") {
+		stopProc()
 		return 0, 0, feedState, fmt.Errorf("decant feed not ready (state=%q)\n%s", feedState, logBuf.String())
 	}
 	if edition == "server" {
-		// Enable anonymous access on the go repo for timing via SQLite? No — use bootstrap + anonymous setting or pull token.
-		// Wait: bootstrap + enable anonymous via management API cleanly!
 		if err := enableServerAnonymous("http://"+apiAddr, proc.Env, "go"); err != nil {
+			stopProc()
 			return 0, 0, feedState, err
+		}
+	}
+	if duringLoad {
+		// Re-check feed state immediately before starting the timed client so a run that
+		// starts after OSV loading already completed is never reported as concurrent.
+		if st, ok := pollFeed(); ok {
+			feedState = st
+		}
+		if feedState == "complete" {
+			stopProc()
+			return 0, 0, feedState, fmt.Errorf("OSV feed already completed before timed client started (state=%q)", feedState)
 		}
 	}
 
@@ -309,15 +322,17 @@ func runGoDecantRound(ctx context.Context, project, decantBin, edition, osvMirro
 	buildCache := filepath.Join(work, "build")
 	beforeUnexpected := rc.UnexpectedHits.Load()
 
-	// Sample peak RSS while client runs.
-	var maxSampled int64
+	// Sample peak RSS while client runs; join via sampleDone before reading.
 	doneSample := make(chan struct{})
+	sampleDone := make(chan int64, 1)
 	go func() {
+		var maxSampled int64
 		t := time.NewTicker(50 * time.Millisecond)
 		defer t.Stop()
 		for {
 			select {
 			case <-doneSample:
+				sampleDone <- maxSampled
 				return
 			case <-t.C:
 				if rss := sampleProcessRSSBytes(proc.Process.Pid); rss > maxSampled {
@@ -334,7 +349,9 @@ func runGoDecantRound(ctx context.Context, project, decantBin, edition, osvMirro
 	out, err := cmd.CombinedOutput()
 	dur := time.Since(start)
 	close(doneSample)
+	maxSampled := <-sampleDone
 	if err != nil {
+		stopProc()
 		return 0, 0, feedState, fmt.Errorf("go mod download through decant failed: %v\n%s\ndecant logs:\n%s", err, string(out), logBuf.String())
 	}
 	if rc.UnexpectedHits.Load() != beforeUnexpected {
@@ -490,7 +507,8 @@ func percentile(xs []time.Duration, p float64) time.Duration {
 func buildGoClientEnv(proxyURL, modCache, buildCache string) []string {
 	skip := map[string]bool{
 		"GOPROXY": true, "GOMODCACHE": true, "GOCACHE": true,
-		"GOPRIVATE": true, "GONOPROXY": true, "GONOSUMDB": true, "GOTOOLCHAIN": true,
+		"GOPRIVATE": true, "GONOPROXY": true, "GONOSUMDB": true,
+		"GOSUMDB": true, "GOENV": true, "GOWORK": true, "GOTOOLCHAIN": true,
 	}
 	var env []string
 	for _, kv := range os.Environ() {
@@ -501,7 +519,10 @@ func buildGoClientEnv(proxyURL, modCache, buildCache string) []string {
 		env = append(env, kv)
 	}
 	return append(env,
+		"GOENV=off",
+		"GOWORK=off",
 		"GOPROXY="+proxyURL,
+		"GOSUMDB=off",
 		"GOMODCACHE="+modCache,
 		"GOCACHE="+buildCache,
 		"GOPRIVATE=",

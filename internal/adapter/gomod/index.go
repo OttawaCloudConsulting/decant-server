@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
@@ -146,6 +145,13 @@ func indexList(ctx context.Context, req adapter.Request, src adapter.MetadataSou
 		if len(line) == 0 {
 			cleanRaw = false
 			continue
+		}
+		if field, trimmed := firstListField(line); trimmed {
+			cleanRaw = false
+			if len(field) == 0 {
+				continue
+			}
+			line = field
 		}
 		slot := hashVersion(line) & mask
 		dup := false
@@ -457,9 +463,6 @@ func (z *zipIndex) Render(adapter.View) (core.Response, error) {
 // with any unparseable strings placed last and ties broken deterministically.
 func parseAndSortLatest(body []byte) []core.VersionRef {
 	raw := string(body)
-	if len(raw) > math.MaxUint32 {
-		return parseAndSortLatestSlow(raw)
-	}
 	est := bytes.Count(body, []byte{'\n'})
 	if raw[len(raw)-1] != '\n' {
 		est++
@@ -498,10 +501,17 @@ func parseAndSortLatest(body []byte) []core.VersionRef {
 		if lineEnd > lineStart && raw[lineEnd-1] == '\r' {
 			lineEnd--
 		}
+		for lineStart < lineEnd && (raw[lineStart] == ' ' || raw[lineStart] == '\t') {
+			lineStart++
+		}
 		if lineEnd == lineStart {
 			continue
 		}
 		line := raw[lineStart:lineEnd]
+		if sp := strings.IndexAny(line, " \t"); sp >= 0 {
+			lineEnd = lineStart + sp
+			line = line[:sp]
+		}
 		slot := hashVersion(line) & mask
 		dup := false
 		for {
@@ -724,75 +734,22 @@ func compareLatestGeneral(aRaw, bRaw string, class uint64) int {
 	return cmp.Compare(bRaw, aRaw)
 }
 
-func parseAndSortLatestSlow(raw string) []core.VersionRef {
-	type slowEntry struct {
-		raw      string
-		parsed   vercmp.GoVersion
-		valid    bool
-		isPrerel bool
-		incompat bool
+// firstListField returns the first whitespace-delimited token of a /@v/list line
+// (Go's module proxy protocol allows "<version> <timestamp>"). Fast path has no
+// allocations and checks only for ASCII space/tab when no trailing timestamp exists.
+func firstListField(line string) (string, bool) {
+	trimmed := false
+	for len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
+		line = line[1:]
+		trimmed = true
 	}
-	seen := map[string]struct{}{}
-	var entries []slowEntry
-	for pos := 0; pos < len(raw); {
-		nl := strings.IndexByte(raw[pos:], '\n')
-		var line string
-		if nl >= 0 {
-			line = raw[pos : pos+nl]
-			pos += nl + 1
-		} else {
-			line = raw[pos:]
-			pos = len(raw)
-		}
-		if len(line) > 0 && line[len(line)-1] == '\r' {
-			line = line[:len(line)-1]
-		}
-		if len(line) == 0 {
-			continue
-		}
-		if _, dup := seen[line]; dup {
-			continue
-		}
-		seen[line] = struct{}{}
-		pv, ok := vercmp.ParseGo(line)
-		entries = append(entries, slowEntry{
-			raw:      line,
-			parsed:   pv,
-			valid:    ok,
-			isPrerel: ok && pv.HasPrerelease(),
-			incompat: strings.HasSuffix(line, "+incompatible"),
-		})
+	if i := strings.IndexByte(line, ' '); i >= 0 {
+		line = line[:i]
+		trimmed = true
 	}
-	slices.SortFunc(entries, func(a, b slowEntry) int {
-		if a.valid != b.valid {
-			if a.valid {
-				return -1
-			}
-			return 1
-		}
-		if !a.valid {
-			return cmp.Compare(b.raw, a.raw)
-		}
-		if a.isPrerel != b.isPrerel {
-			if !a.isPrerel {
-				return -1
-			}
-			return 1
-		}
-		if c := vercmp.CompareGo(b.parsed, a.parsed); c != 0 {
-			return c
-		}
-		if a.incompat != b.incompat {
-			if !a.incompat {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Compare(b.raw, a.raw)
-	})
-	refs := make([]core.VersionRef, len(entries))
-	for i, e := range entries {
-		refs[i] = core.VersionRef{Version: e.raw}
+	if i := strings.IndexByte(line, '\t'); i >= 0 {
+		line = line[:i]
+		trimmed = true
 	}
-	return refs
+	return line, trimmed
 }
