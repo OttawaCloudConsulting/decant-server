@@ -80,6 +80,37 @@ func (s *Store) Open(ctx context.Context, d blob.Digest) (io.ReadCloser, error) 
 	return os.Open(s.path(d))
 }
 
+// OpenRange opens a committed blob starting at byte offset. When length is negative, it returns
+// the underlying *os.File positioned at offset so callers can stream to EOF with sendfile;
+// otherwise it caps reads to length bytes without reading beyond the range.
+func (s *Store) OpenRange(ctx context.Context, d blob.Digest, offset, length int64) (io.ReadCloser, error) {
+	if offset < 0 {
+		return nil, fmt.Errorf("blob: negative range offset %d", offset)
+	}
+	f, err := os.Open(s.path(d))
+	if err != nil {
+		return nil, err
+	}
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	if length < 0 {
+		return f, nil
+	}
+	return &rangeFile{f: f, lr: io.LimitedReader{R: f, N: length}}, nil
+}
+
+type rangeFile struct {
+	f  *os.File
+	lr io.LimitedReader
+}
+
+func (r *rangeFile) Read(p []byte) (int, error) { return r.lr.Read(p) }
+func (r *rangeFile) Close() error               { return r.f.Close() }
+
 type staged struct {
 	s    *Store
 	f    *os.File

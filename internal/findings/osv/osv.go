@@ -38,7 +38,14 @@ const (
 var syncCycles = expvar.NewMap("findings_osv_sync_cycles")
 
 // dirs maps an ecosystem to its directory in the OSV bucket and its package.ecosystem value.
-var dirs = map[core.Ecosystem]string{core.NPM: "npm", core.PyPI: "PyPI", core.Maven: "Maven", core.NuGet: "NuGet", core.Go: "Go"}
+var dirs = map[core.Ecosystem]string{
+	core.NPM:      "npm",
+	core.PyPI:     "PyPI",
+	core.Maven:    "Maven",
+	core.NuGet:    "NuGet",
+	core.Go:       "Go",
+	core.RubyGems: "RubyGems",
+}
 
 type Config struct {
 	Ecosystem core.Ecosystem

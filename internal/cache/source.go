@@ -413,6 +413,210 @@ func (c *Cache) save(ctx context.Context, repo core.RepoID, key string, resp *ht
 	return adapter.RawDocument{Header: resp.Header, Body: b, Gen: gen, Digest: [32]byte(d)}, nil
 }
 
+// MetadataStream describes a cached raw metadata document whose bytes remain on disk in the
+// blob store rather than being read into memory.
+type MetadataStream struct {
+	Header map[string][]string
+	Size   int64
+	Gen    uint64
+	Digest [32]byte
+	blob   blob.Digest
+}
+
+// FetchMetadataStream returns the cached metadata stream for ref, fetching or revalidating
+// upstream when stale without buffering the response body in memory.
+func (c *Cache) FetchMetadataStream(ctx context.Context, repo core.RepoID, ref core.UpstreamRef, b Budget) (MetadataStream, error) {
+	var u *url.URL
+	if fastValidRelPath(ref.Path) {
+		if _, ok := c.repos[repo]; !ok {
+			return MetadataStream{}, fmt.Errorf("cache: unknown repository %q", repo)
+		}
+	} else {
+		var err error
+		if u, err = c.resolve(repo, ref.Path); err != nil {
+			return MetadataStream{}, err
+		}
+	}
+	key := refKey(ref)
+	limit := b.DocBytes
+	m, stored, err := c.metadataHeaderOnly(ctx, repo, key)
+	if err != nil {
+		return MetadataStream{}, err
+	}
+	if stored && c.ttl > 0 && time.Since(m.checked) < c.ttl {
+		if m.size > limit {
+			return MetadataStream{}, fmt.Errorf("%w: document of %d bytes, cap %d", ErrBudget, m.size, limit)
+		}
+		return metadataStreamFromRow(m), nil
+	}
+	if u == nil {
+		if u, err = c.resolve(repo, ref.Path); err != nil {
+			return MetadataStream{}, err
+		}
+	}
+	return c.streams.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", repo, limit, c.ttl, key), func(ctx context.Context) (MetadataStream, error) {
+		cur, curStored, err := c.metadataHeaderOnly(ctx, repo, key)
+		if err != nil {
+			return MetadataStream{}, err
+		}
+		if curStored && c.ttl > 0 && time.Since(cur.checked) < c.ttl {
+			if cur.size > limit {
+				return MetadataStream{}, fmt.Errorf("%w: document of %d bytes, cap %d", ErrBudget, cur.size, limit)
+			}
+			return metadataStreamFromRow(cur), nil
+		}
+		return c.fetchAndSaveStream(ctx, repo, key, u, ref.Header, limit, cur, curStored)
+	})
+}
+
+// OpenMetadataRange streams [offset, offset+length) of a MetadataStream directly from storage.
+func (c *Cache) OpenMetadataRange(ctx context.Context, doc MetadataStream, offset, length int64) (io.ReadCloser, error) {
+	if offset < 0 || length < 0 || offset > doc.Size || length > doc.Size-offset {
+		return nil, fmt.Errorf("cache: invalid range [%d, %d) for size %d", offset, offset+length, doc.Size)
+	}
+	if length == 0 {
+		return io.NopCloser(bytes.NewReader(nil)), nil
+	}
+	if body, ok := c.metaBlobs.get(doc.blob); ok && int64(len(body)) >= offset+length {
+		return io.NopCloser(bytes.NewReader(body[offset : offset+length])), nil
+	}
+	if rr, ok := c.blobs.(blob.RangeReader); ok {
+		if offset+length == doc.Size {
+			return rr.OpenRange(ctx, doc.blob, offset, -1)
+		}
+		return rr.OpenRange(ctx, doc.blob, offset, length)
+	}
+	rc, err := c.blobs.Open(ctx, doc.blob)
+	if err != nil {
+		return nil, err
+	}
+	if offset > 0 {
+		if rs, ok := rc.(io.ReadSeeker); ok {
+			if _, err := rs.Seek(offset, io.SeekStart); err != nil {
+				rc.Close()
+				return nil, err
+			}
+		} else if _, err := io.CopyN(io.Discard, rc, offset); err != nil {
+			rc.Close()
+			return nil, err
+		}
+	}
+	return &limitReadCloser{rc: rc, lr: io.LimitedReader{R: rc, N: length}}, nil
+}
+
+type limitReadCloser struct {
+	rc io.ReadCloser
+	lr io.LimitedReader
+}
+
+func (l *limitReadCloser) Read(p []byte) (int, error) { return l.lr.Read(p) }
+func (l *limitReadCloser) Close() error               { return l.rc.Close() }
+
+func metadataStreamFromRow(m metadataRow) MetadataStream {
+	return MetadataStream{
+		Header: m.header,
+		Size:   m.size,
+		Gen:    m.gen,
+		Digest: [32]byte(m.blob),
+		blob:   m.blob,
+	}
+}
+
+func (c *Cache) metadataHeaderOnly(ctx context.Context, repo core.RepoID, key string) (metadataRow, bool, error) {
+	m, _, _, found, err := c.metadataWithBody(ctx, repo, key)
+	return m, found, err
+}
+
+func (c *Cache) fetchAndSaveStream(ctx context.Context, repo core.RepoID, key string, u *url.URL, h map[string][]string, limit int64, m metadataRow, stored bool) (MetadataStream, error) {
+	resp, err := c.get(ctx, u, h, m.etag, m.modified)
+	if err != nil {
+		return c.staleStream(m, stored, limit, fmt.Errorf("%w: %v", ErrUpstream, err))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && stored {
+		etag := resp.Header.Get("ETag")
+		if c.ttl > 0 || (etag != "" && etag != m.etag) {
+			if err := c.revalidated(ctx, repo, key, etag); err != nil {
+				return MetadataStream{}, err
+			}
+		}
+		if m.size > limit {
+			return MetadataStream{}, fmt.Errorf("%w: document of %d bytes, cap %d", ErrBudget, m.size, limit)
+		}
+		return metadataStreamFromRow(m), nil
+	}
+	if err := statusErr(resp, u); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return MetadataStream{}, err
+		}
+		return c.staleStream(m, stored, limit, err)
+	}
+	doc, err := c.saveStream(ctx, repo, key, resp, limit)
+	if errors.Is(err, ErrUpstream) {
+		return c.staleStream(m, stored, limit, err)
+	}
+	return doc, err
+}
+
+func (c *Cache) staleStream(m metadataRow, stored bool, limit int64, failure error) (MetadataStream, error) {
+	if !stored {
+		return MetadataStream{}, failure
+	}
+	if m.size > limit {
+		return MetadataStream{}, fmt.Errorf("%w: document of %d bytes, cap %d", ErrBudget, m.size, limit)
+	}
+	return metadataStreamFromRow(m), nil
+}
+
+// saveStream streams a 200 response directly into the blob store without buffering the body
+// in memory, then updates cache_metadata.
+func (c *Cache) saveStream(ctx context.Context, repo core.RepoID, key string, resp *http.Response, limit int64) (MetadataStream, error) {
+	staged, err := c.blobs.Stage(ctx)
+	if err != nil {
+		return MetadataStream{}, err
+	}
+	defer staged.Abort()
+	n, err := copyBody(staged, io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return MetadataStream{}, fmt.Errorf("%w: GET %s: %v", ErrUpstream, resp.Request.URL.Redacted(), err)
+	}
+	if n > limit {
+		return MetadataStream{}, fmt.Errorf("%w: %s is over the %d byte cap", ErrBudget, resp.Request.URL.Redacted(), limit)
+	}
+	d, err := staged.Commit(ctx)
+	if err != nil {
+		return MetadataStream{}, err
+	}
+	header, err := json.Marshal(resp.Header)
+	if err != nil {
+		return MetadataStream{}, err
+	}
+	headerStr := string(header)
+	var gen uint64
+	err = c.db.Write(ctx, func(tx store.Tx) error {
+		var old string
+		err := tx.QueryRow(`SELECT gen, blob FROM cache_metadata WHERE repo = ? AND ref = ?`, repo, key).Scan(&gen, &old)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			gen = 1
+		case err != nil:
+			return err
+		case old != d.String():
+			gen++
+		}
+		_, err = tx.Exec(`INSERT INTO cache_metadata (repo, ref, gen, blob, size, etag, modified, header, checked_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (repo, ref) DO UPDATE SET gen = excluded.gen, blob = excluded.blob, size = excluded.size,
+				etag = excluded.etag, modified = excluded.modified, header = excluded.header, checked_at = excluded.checked_at`,
+			repo, key, gen, d.String(), n, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"), headerStr, time.Now().UnixNano())
+		return err
+	})
+	if err != nil {
+		return MetadataStream{}, err
+	}
+	return MetadataStream{Header: resp.Header, Size: n, Gen: gen, Digest: [32]byte(d), blob: d}, nil
+}
+
 const (
 	metaBlobCacheMaxBytes = 64 << 20
 	metaBlobCacheMaxEntry = 16 << 20

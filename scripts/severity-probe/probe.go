@@ -15,17 +15,23 @@ import (
 
 // Row describes one severity acceptance fixture and its expected outcomes.
 type Row struct {
-	Label        string   // "low", "medium", "high", "critical", "unrated", "malware"
-	Package      string   // real spelling for client commands
-	NormPackage  string   // normalized spelling used by Decant rules/audit
-	Version      string   // vulnerable version
-	CleanVersion string   // clean counterpart version (empty for malware)
-	Advisories   []string // advisory IDs that must be present (including Unrated twins)
-	TopSeverity  string   // "low", "medium", "high", "critical", "unrated" (or "" for malware)
-	Effect       string   // "allow", "warn", "block"
-	Reason       string   // "no_findings", "severity_medium", "severity_high", "severity_critical", "malware", etc.
-	Withheld     bool     // true if blocked/withheld from listings and direct download
-	Malware      bool
+	Label              string   // "low", "medium", "high", "critical", "unrated", "malware"
+	Package            string   // real spelling for client commands
+	NormPackage        string   // normalized spelling used by Decant rules/audit
+	Version            string   // vulnerable version
+	CleanVersion       string   // clean counterpart version (empty for malware)
+	Advisories         []string // advisory IDs that must be present (including Unrated twins)
+	TopSeverity        string   // "low", "medium", "high", "critical", "unrated" (or "" for malware)
+	Effect             string   // "allow", "warn", "block"
+	Reason             string   // "no_findings", "severity_medium", "severity_high", "severity_critical", "malware", etc.
+	Withheld           bool     // true if blocked/withheld from listings and direct download
+	WithheldAtMetadata bool     // true when client resolves from metadata and fails at metadata_filtered before requesting the artifact
+	Unrated            bool
+	Malware            bool
+}
+
+type labeledRunner interface {
+	ClientLabel() string
 }
 
 // EcosystemRunner abstracts package-client operations so Go, Cargo, RubyGems, and Composer
@@ -46,6 +52,7 @@ type ProbeConfig struct {
 	GatewayURL  string
 	Repo        string
 	PullToken   string
+	SkipUnrated bool
 	SkipMalware bool
 	Rows        map[string]bool
 	Timeout     time.Duration
@@ -129,6 +136,28 @@ func runnerFor(name string) (EcosystemRunner, error) {
 	return r, nil
 }
 
+func runnersFor(name, client string) ([]EcosystemRunner, error) {
+	switch strings.ToLower(name) {
+	case "rubygems":
+		switch strings.ToLower(strings.TrimSpace(client)) {
+		case "", "both":
+			return []EcosystemRunner{rubyGemsRunner{client: "bundle"}, rubyGemsRunner{client: "gem"}}, nil
+		case "bundle":
+			return []EcosystemRunner{rubyGemsRunner{client: "bundle"}}, nil
+		case "gem":
+			return []EcosystemRunner{rubyGemsRunner{client: "gem"}}, nil
+		default:
+			return nil, fmt.Errorf("unsupported rubygems -client %q (want both, bundle, or gem)", client)
+		}
+	default:
+		r, err := runnerFor(name)
+		if err != nil {
+			return nil, err
+		}
+		return []EcosystemRunner{r}, nil
+	}
+}
+
 // RunProbe executes all selected rows of eco against ins and returns one result per row.
 func RunProbe(ctx context.Context, eco EcosystemRunner, ins Inspector, cfg ProbeConfig) []RowResult {
 	if cfg.Timeout <= 0 {
@@ -139,6 +168,9 @@ func RunProbe(ctx context.Context, eco EcosystemRunner, ins Inspector, cfg Probe
 	}
 	var results []RowResult
 	for _, row := range eco.Rows() {
+		if cfg.SkipUnrated && row.Unrated {
+			continue
+		}
 		if cfg.SkipMalware && row.Malware {
 			continue
 		}
@@ -263,6 +295,13 @@ func probeRow(ctx context.Context, eco EcosystemRunner, ins Inspector, cfg Probe
 		evs, err := ins.EventsSince(ctx, pullMark)
 		if err != nil {
 			fail("pull audit read: %v", err)
+		} else if row.Withheld && row.WithheldAtMetadata {
+			if _, served := findArtifactEvent(evs, cfg.Repo, row.NormPackage, row.Version, "artifact_served"); served {
+				fail("client pull unexpectedly served withheld %s@%s", row.NormPackage, row.Version)
+			}
+			if !hasMetadataFiltered(evs, cfg.Repo, row.NormPackage, row.Version, row.Reason) {
+				fail("client pull of withheld %s@%s missing metadata_filtered event with reason %s", row.NormPackage, row.Version, row.Reason)
+			}
 		} else {
 			wantKind := "artifact_served"
 			if row.Withheld {

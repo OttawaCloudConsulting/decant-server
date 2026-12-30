@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.7.3",
+  "id": "DECANT-TEST-0009",
+  "summary": "Crafted unrated vulnerability record for decant tests: rainbow 3.1.0",
+  "details": "Not a real advisory. scripts/osv-mirror adds it to a local mirror of the OSV RubyGems export so tests can verify Unrated vulnerability handling (served by default, blocked when unrated_as is set to high) using the harmless rainbow 3.1.0 gem. It never reaches the real OSV bucket.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "RubyGems",
+        "name": "rainbow",
+        "purl": "pkg:gem/rainbow"
+      },
+      "versions": [
+        "3.1.0"
+      ]
+    }
+  ]
+}

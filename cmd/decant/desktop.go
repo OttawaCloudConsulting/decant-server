@@ -95,6 +95,7 @@ func desktopConfig(root string, port int) (config, error) {
 			{ID: "maven", Ecosystem: core.Maven, Upstream: "https://repo.maven.apache.org/maven2/"},
 			{ID: "nuget", Ecosystem: core.NuGet, Upstream: "https://api.nuget.org/"},
 			{ID: "go", Ecosystem: core.Go, Upstream: "https://proxy.golang.org/"},
+			{ID: "rubygems", Ecosystem: core.RubyGems, Upstream: "https://rubygems.org/"},
 		},
 	}
 	cfg.Listen.Gateway = fmt.Sprintf("127.0.0.1:%d", port)

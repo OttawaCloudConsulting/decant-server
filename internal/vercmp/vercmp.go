@@ -47,6 +47,8 @@ func For(e core.Ecosystem) (Comparer, bool) {
 		return mavenComparer{}, true
 	case core.Go:
 		return goComparer{}, true
+	case core.RubyGems:
+		return rubyGemsComparer{}, true
 	case core.Helm:
 		return helmComparer{}, true
 	}
@@ -57,7 +59,7 @@ func For(e core.Ecosystem) (Comparer, bool) {
 // and interval pruning agree with linear comparison. Maven's order is not transitive.
 func isTransitive(c Comparer) bool {
 	switch c.(type) {
-	case npmComparer, pypiComparer, nugetComparer, goComparer, helmComparer:
+	case npmComparer, pypiComparer, nugetComparer, goComparer, rubyGemsComparer, helmComparer:
 		return true
 	}
 	return false
@@ -82,6 +84,10 @@ func fastCmp(a, b Version) (int, error) {
 	case *goVersion:
 		if vb, ok := b.(*goVersion); ok {
 			return compareGo(va, vb), nil
+		}
+	case *rubyGemsVersion:
+		if vb, ok := b.(*rubyGemsVersion); ok {
+			return compareRubyGems(va, vb), nil
 		}
 	}
 	return a.Compare(b)
@@ -745,6 +751,13 @@ func (ms *MatcherSet) MatchStringMask(s string) (inMask, openMask uint64, parsed
 			inMask, openMask = ms.matchMaskGoFallback(gv)
 		}
 		return inMask, openMask, true
+	case rubyGemsComparer:
+		var rv rubyGemsVersion
+		if !parseRubyGemsInto(s, &rv) {
+			return 0, 0, false
+		}
+		inMask, openMask = ms.matchMask(&rv)
+		return inMask, openMask, true
 	default:
 		pv, err := ms.c.Parse(s)
 		if err != nil {
@@ -974,6 +987,13 @@ func (ms *MatcherSet) MatchStringWords(s string, inWords, openWords []uint64) (p
 			return false
 		}
 		ms.matchWords(&pv, inWords, openWords)
+		return true
+	case rubyGemsComparer:
+		var rv rubyGemsVersion
+		if !parseRubyGemsInto(s, &rv) {
+			return false
+		}
+		ms.matchWords(&rv, inWords, openWords)
 		return true
 	default:
 		pv, err := ms.c.Parse(s)
@@ -1503,6 +1523,13 @@ func (ms *MatcherSet) MatchString(s string, out []uint8) (parsed bool) {
 		} else {
 			ms.matchGoFallback(gv, out)
 		}
+		return true
+	case rubyGemsComparer:
+		var rv rubyGemsVersion
+		if !parseRubyGemsInto(s, &rv) {
+			return false
+		}
+		ms.Match(&rv, out)
 		return true
 	default:
 		pv, err := ms.c.Parse(s)

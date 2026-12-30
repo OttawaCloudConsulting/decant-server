@@ -177,6 +177,8 @@ export function snippet(ecosystem: string, repository: string, gatewayURL: strin
 ` }
     case 'go':
       return { repository, file: '~/.netrc and shell environment', text: `printf 'machine %s login %s password %s\\n' "${shellDoubleQuoted(host)}" "${username}" "$DECANT_TOKEN" >> ~/.netrc\nchmod 600 ~/.netrc\nexport GOPROXY="${shellDoubleQuoted(base)}"\n` }
+    case 'rubygems':
+      return { repository, file: 'Bundler config or gem command', text: `bundle config set --local mirror.https://rubygems.org "${shellDoubleQuoted(base)}"\nbundle config set --local "${shellDoubleQuoted(base)}" "${username}:$DECANT_TOKEN"\n# Or for gem install:\ngem install <gem> --clear-sources --source "${url.protocol}//${username}:\${DECANT_TOKEN}@${shellDoubleQuoted(host + prefix)}"\n` }
   }
   return null
 }
@@ -187,6 +189,7 @@ const notes: Readonly<Record<string, (host: string) => string>> = {
   maven: () => 'mvn sends credentials only after a 401 challenge. The active decant profile sets aether.transport.http.preemptiveAuth, so Maven identifies you on the first request even when the repository allows anonymous downloads.',
   nuget: () => 'dotnet sends credentials only after a 401 challenge, and no setting changes that. On a repository that admits anonymous clients, dotnet pulls anonymously, so use one that requires a token.',
   go: () => 'Go reads credentials from ~/.netrc (_netrc on Windows) for HTTPS proxies only, and never from the GOPROXY URL. Omit |direct so a refused module does not fall back to its source repository.',
+  rubygems: () => 'Bundler stores per-host credentials in .bundle/config (never write tokens into Gemfile). A second source in Gemfile, or git: and path: gems, bypass Decant.',
   oci: () => 'Replace library/alpine:3.22 with the image and tag you need. To pin an image, replace :3.22 with @ followed by the full sha256 digest.',
   helm: () => 'Replace my-chart and 1.2.3 with your chart name and version.',
 }
@@ -195,7 +198,7 @@ export function snippets(config: Repositories): El {
   const url = gateway(config.gateway_url)
   if (!url) {
     return h('section', { class: 'stack' }, h('h2', {}, 'Client setup'),
-      h('p', { class: 'warning' }, 'The gateway URL (gateway_url) is not configured, so Decant cannot write settings for npm, pip, Maven, NuGet or Go, or registry commands for Docker and Helm. Ask an administrator to set it.'))
+      h('p', { class: 'warning' }, 'The gateway URL (gateway_url) is not configured, so Decant cannot write settings for npm, pip, Maven, NuGet, Go or RubyGems, or registry commands for Docker and Helm. Ask an administrator to set it.'))
   }
   let n = 0
   return h('section', { class: 'stack' }, h('h2', {}, 'Client setup'),

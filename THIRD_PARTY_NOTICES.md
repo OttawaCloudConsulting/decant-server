@@ -10,7 +10,7 @@ This file lists the work of others that the repository or the container image co
 
 This file is a Go translation of `org.apache.maven.artifact.versioning.ComparableVersion` from [Apache Maven](https://github.com/apache/maven) 3.10.2 (`maven-artifact`). It stays under the Apache License, Version 2.0, and is not relicensed. The text is in [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt), and Maven's `NOTICE` is reproduced in [NOTICE](NOTICE). The file's header states what was changed.
 
-### `internal/vercmp/pypi.go`, `npm.go` and `nuget.go`
+### `internal/vercmp/pypi.go`, `npm.go`, `nuget.go` and `rubygems.go`
 
 These files are decant's own code, under the project's licence. Each implements the version rules of an upstream library, so that decant orders versions as the package manager does. The upstream projects are credited here, and their notices reproduced, in case any part counts as derived from them.
 
@@ -19,6 +19,7 @@ These files are decant's own code, under the project's licence. Each implements 
 | `pypi.go` | [packaging](https://github.com/pypa/packaging) 26.2 | Apache-2.0 or BSD-2-Clause. Used under Apache-2.0. Copyright (c) Donald Stufft and individual contributors. |
 | `npm.go` | [node-semver](https://github.com/npm/node-semver) 7.8.6 | ISC. Copyright (c) Isaac Z. Schlueter and Contributors. |
 | `nuget.go` | [NuGet.Versioning](https://github.com/NuGet/NuGet.Client) 8.0.0 | Apache-2.0. Copyright (c) .NET Foundation and Contributors. All rights reserved. |
+| `rubygems.go` | [RubyGems](https://github.com/rubygems/rubygems) `Gem::Version` 3.6.7 | MIT or Ruby licence. Used under MIT. Copyright (c) Chad Fowler, Rich Kilmer, Jim Weirich and others. |
 
 The ISC licence of node-semver:
 
@@ -103,6 +104,7 @@ Each file records its source and the upstream version in its first lines. The ve
 | `internal/vercmp/testdata/semver-order.json` | node-semver 7.8.6, `test/fixtures` | ISC. Copyright (c) Isaac Z. Schlueter and Contributors. |
 | `internal/vercmp/testdata/nuget-order.json` | Our own version strings. Results from NuGet.Versioning 8.0.0. | Project licence. |
 | `internal/vercmp/testdata/go-order.json` | Our own version strings. Results from `golang.org/x/mod` v0.44.0. | Project licence. |
+| `internal/vercmp/testdata/rubygems-order.json` | Our own version strings. Results from RubyGems 3.6.7 on Ruby 3.3.8. | Project licence. |
 
 ### Advisory data
 
@@ -125,7 +127,7 @@ The records in the two samples come from these sources, by identifier prefix. `n
 
 `renovate-ranges.json` and `pypi-ranges.json` in `internal/vercmp/testdata` are not advisory data. They are ranges that we generated over the version numbers a package has published.
 
-The 13 advisory files under `cmd/decant/internal/agentfixture/osv/` are our own synthetic advisories under the project's licence, not copies from the GitHub Advisory Database or OpenSSF Malicious Packages. Twelve use identifiers starting with `GHSA-fixture-` and one uses `MAL-fixture-malware`, only to match the identifier prefixes those sources use. They are embedded only in tests and in the local test launcher built with the `agentfixture` Go build tag (`cmd/decant/main_agentfixture.go`), not in release binaries or the container image.
+The 14 advisory files under `cmd/decant/internal/agentfixture/osv/` are our own synthetic advisories under the project's licence, not copies from the GitHub Advisory Database or OpenSSF Malicious Packages. Thirteen use identifiers starting with `GHSA-fixture-` and one uses `MAL-fixture-malware`, only to match the identifier prefixes those sources use. They are embedded only in tests and in the local test launcher built with the `agentfixture` Go build tag (`cmd/decant/main_agentfixture.go`), not in release binaries or the container image.
 
 ### Recorded registry responses
 
@@ -138,6 +140,7 @@ The 13 advisory files under `cmd/decant/internal/agentfixture/osv/` are our own 
 | Maven Central (`repo.maven.apache.org`) | `asm:asm`, `com.google.code.gson:gson`, `dom4j:dom4j`, `javax.activation:activation`, `org.apache.maven:maven-core`, `org.apache.maven.plugins` |
 | NuGet (`api.nuget.org`) | `AWSSDK.Core`, `Newtonsoft.Json`, `Polly` |
 | Go module mirror (`proxy.golang.org`) | `github.com/Masterminds/goutils`, `github.com/aws/aws-sdk-go`, `github.com/gorilla/websocket`, `gopkg.in/yaml.v3`, `rsc.io/quote` |
+| RubyGems (`rubygems.org`) | `aws-sdk-ec2`, `ffi`, `http-2`, `http-2-next`, `i18n`, `rack-cors`, `rest-client`, `rexml` |
 
 The files are not exactly what the registries served. We changed them in these ways:
 
@@ -146,7 +149,7 @@ The files are not exactly what the registries served. We changed them in these w
 - `scripts/redact-fixtures` replaced each README, description, release note, licence text, and deprecation message longer than 200 characters with a short placeholder.
 - Each `.headers` file keeps only some of the response headers. The headers describe the response as it was served, before these changes.
 
-The Maven Central and Go module mirror files are as served (version lists, `.info` timestamps/VCS origin metadata, and `go.mod` files only; no source archives).
+The Maven Central, Go module mirror, and RubyGems compact index (`/info/`) files are as served (version lists, dependency constraints, SHA-256 checksums, `.info` timestamps/VCS origin metadata, and `go.mod` files only; no source archives or `quick/Marshal.4.8/` files).
 
 These files are metadata: version lists, checksums, and short descriptions. They are not under decant's licence. Text in them belongs to the project that wrote it, under that project's licence. Most of the files name it. Some do not, or name several: the `docutils` record names BSD, GPL, and public domain. No package content is included.
 

@@ -135,6 +135,7 @@ type Cache struct {
 	allowLocalHash map[core.RepoID]bool
 	redirects      map[core.RepoID][]string
 	docs           group[adapter.RawDocument]
+	streams        group[MetadataStream]
 	fills          group[Entry]
 	metaBlobs      metaBlobCache
 	catalogEpoch   atomic.Uint64
@@ -637,6 +638,7 @@ func copyBodySized(dst io.Writer, src io.Reader, sizeHint int64) (int64, error) 
 // WaitIdle drains detached fetches after all callers have stopped.
 func (c *Cache) WaitIdle() {
 	c.docs.active.Wait()
+	c.streams.active.Wait()
 	c.fills.active.Wait()
 }
 

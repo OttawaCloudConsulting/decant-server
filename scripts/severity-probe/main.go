@@ -22,7 +22,8 @@ import (
 
 func main() {
 	var (
-		ecosystem   = flag.String("ecosystem", "go", "ecosystem to probe (go)")
+		ecosystem   = flag.String("ecosystem", "go", "ecosystem to probe (go, rubygems)")
+		clientFlag  = flag.String("client", "", "client to run (rubygems: both, bundle, or gem; default both)")
 		mode        = flag.String("mode", "desktop", "target edition mode: desktop or server")
 		gatewayURL  = flag.String("gateway", "http://127.0.0.1:4874", "Decant gateway base URL")
 		repo        = flag.String("repo", "", "repository ID (default: ecosystem name)")
@@ -31,13 +32,14 @@ func main() {
 		pullToken   = flag.String("pull-token", "", "repository-scoped pull token for downloads (server mode)")
 		account     = flag.String("account", "", "account name for /api/v1/explain (server mode; optional)")
 		dbPath      = flag.String("db", "", "path to Desktop SQLite database opened read-only (desktop mode)")
+		skipUnrated = flag.Bool("skip-unrated", false, "skip crafted unrated row (for release builds against live OSV)")
 		skipMalware = flag.Bool("skip-malware", false, "skip the crafted malware row (for release builds against live OSV)")
 		rowsFilter  = flag.String("rows", "", "comma-separated severities to run (default: all)")
 		timeout     = flag.Duration("timeout", 2*time.Minute, "timeout per client step")
 	)
 	flag.Parse()
 
-	ecoRunner, err := runnerFor(*ecosystem)
+	ecoRunners, err := runnersFor(*ecosystem, *clientFlag)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "severity-probe:", err)
 		os.Exit(2)
@@ -85,26 +87,35 @@ func main() {
 		GatewayURL:  strings.TrimRight(*gatewayURL, "/"),
 		Repo:        *repo,
 		PullToken:   *pullToken,
+		SkipUnrated: *skipUnrated,
 		SkipMalware: *skipMalware,
 		Rows:        wanted,
 		Timeout:     *timeout,
 	}
 
-	results := RunProbe(context.Background(), ecoRunner, src, cfg)
 	failed := 0
-	for _, res := range results {
-		status := "PASS"
-		if !res.OK {
-			status = "FAIL"
-			failed++
+	total := 0
+	for _, ecoRunner := range ecoRunners {
+		clientLabel := ""
+		if lr, ok := ecoRunner.(labeledRunner); ok {
+			clientLabel = " [" + lr.ClientLabel() + "]"
 		}
-		fmt.Printf("[%s] %-8s %-34s %-10s %s\n", status, res.Row.Label, res.Row.Package, res.Row.Version, res.Summary)
-		for _, issue := range res.Errors {
-			fmt.Printf("       - %s\n", issue)
+		results := RunProbe(context.Background(), ecoRunner, src, cfg)
+		for _, res := range results {
+			total++
+			status := "PASS"
+			if !res.OK {
+				status = "FAIL"
+				failed++
+			}
+			fmt.Printf("[%s] %-8s%s %-34s %-10s %s\n", status, res.Row.Label, clientLabel, res.Row.Package, res.Row.Version, res.Summary)
+			for _, issue := range res.Errors {
+				fmt.Printf("       - %s\n", issue)
+			}
 		}
 	}
 	if failed > 0 {
-		fmt.Fprintf(os.Stderr, "severity-probe: %d of %d rows failed\n", failed, len(results))
+		fmt.Fprintf(os.Stderr, "severity-probe: %d of %d rows failed\n", failed, total)
 		os.Exit(1)
 	}
 }

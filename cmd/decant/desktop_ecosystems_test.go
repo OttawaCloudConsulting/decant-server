@@ -93,6 +93,9 @@ func TestDesktopEcosystemParity(t *testing.T) {
 		if !slices.Contains(configOSV, core.Go) {
 			t.Errorf("Desktop config OSV ecosystems %v missing go", configOSV)
 		}
+		if !slices.Contains(configOSV, core.RubyGems) {
+			t.Errorf("Desktop config OSV ecosystems %v missing rubygems", configOSV)
+		}
 		return nil
 	}, opts)
 	if err != nil {
@@ -143,6 +146,9 @@ func TestDesktopUpgradeWithPreGoSettings(t *testing.T) {
 		body := desktopAPI(t, site, "GET", "repositories", "", 200)
 		if !strings.Contains(body, `"id":"go"`) || !strings.Contains(body, `"ecosystem":"go"`) {
 			t.Errorf("upgraded Desktop missing go repository: %s", body)
+		}
+		if !strings.Contains(body, `"id":"rubygems"`) || !strings.Contains(body, `"ecosystem":"rubygems"`) {
+			t.Errorf("upgraded Desktop missing rubygems repository: %s", body)
 		}
 		return nil
 	})
