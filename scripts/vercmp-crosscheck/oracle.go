@@ -28,6 +28,9 @@ func newOracle(eco core.Ecosystem, script, python string) oracle {
 	if eco == core.Maven {
 		return mavenOracle(script)
 	}
+	if eco == core.Go {
+		return newGoOracle(script)
+	}
 	if eco != core.PyPI {
 		if script == "" {
 			script = "scripts/vercmp-crosscheck/oracle.js"
@@ -71,9 +74,14 @@ type oracleResponse struct {
 	MavenArtifact string   `json:"maven_artifact"`
 	Java          string   `json:"java"`
 	Signs         []string `json:"signs"`
+
+	XMod string `json:"x_mod"`
 }
 
 func (r oracleResponse) library() string {
+	if r.XMod != "" {
+		return "golang.org/x/mod " + r.XMod
+	}
 	if r.NuGetVersioning != "" {
 		return "NuGet.Versioning " + r.NuGetVersioning + " on " + r.Dotnet
 	}

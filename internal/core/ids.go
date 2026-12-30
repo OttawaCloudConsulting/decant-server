@@ -4,13 +4,14 @@ package core
 
 import "strings"
 
-type Ecosystem string // "npm", "pypi", "maven", "nuget", "oci", "helm"
+type Ecosystem string // "npm", "pypi", "maven", "nuget", "go", "oci", "helm"
 
 const (
 	NPM   Ecosystem = "npm"
 	PyPI  Ecosystem = "pypi"
 	NuGet Ecosystem = "nuget"
 	Maven Ecosystem = "maven"
+	Go    Ecosystem = "go"
 	OCI   Ecosystem = "oci"
 	Helm  Ecosystem = "helm"
 )
@@ -28,12 +29,15 @@ type NameRule struct {
 // npm names such as JSONStream are case-sensitive. A PyPI name's identity is its PEP 503 form.
 // A NuGet id is case-insensitive and may hold non-ASCII letters, so rules can name the
 // look-alike ids that malware publishes. A Maven name is group:artifact as written, and
-// case-sensitive. Helm chart names follow their lowercase OCI repository name.
+// case-sensitive. A Go module path is lower-cased for rules, advisories and audit events, while
+// its original spelling is kept for upstream requests and cached file keys. Helm chart names
+// follow their lowercase OCI repository name.
 var NameRules = map[Ecosystem]NameRule{
 	NPM:   {},
 	PyPI:  {Normalize: pep503, ASCII: true},
 	NuGet: {Normalize: strings.ToLower},
 	Maven: {},
+	Go:    {Normalize: strings.ToLower, ASCII: true},
 	OCI:   {ASCII: true},
 	Helm:  {ASCII: true},
 }

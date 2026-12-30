@@ -29,7 +29,7 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 public = root / "public"
-for ecosystem in ("npm", "Maven", "PyPI", "NuGet"):
+for ecosystem in ("npm", "Maven", "PyPI", "NuGet", "Go"):
     feed = public / ecosystem
     feed.mkdir(parents=True)
     with zipfile.ZipFile(feed / "all.zip", "w"):
@@ -72,7 +72,7 @@ digest=$(cat "$E2E_DIR/digest")
 jq -n --arg gw "$E2E_GW" --arg api "$E2E_API" --arg debug "$E2E_DEBUG" --arg dir "$E2E_DIR" --arg up "$up" '
 	{listen:{gateway:$gw,api:$api,debug:$debug},gateway_url:("http://"+$gw),database:($dir+"/decant.db"),
 	blob_dir:($dir+"/blobs"),trivy_cache_dir:$dir,osv:{base_url:$up,poll_interval:"1s"},
-	repositories: (["oci","npm","maven","pypi","nuget"] | map({id:.,ecosystem:.,upstream:$up}))}' > "$E2E_DIR/config.json"
+	repositories: (["oci","npm","maven","pypi","nuget","go"] | map({id:.,ecosystem:.,upstream:$up}))}' > "$E2E_DIR/config.json"
 bootstrap=$(openssl rand -hex 32)
 DECANT_BOOTSTRAP_TOKEN=$bootstrap "$E2E_DIR/decant" serve -config "$E2E_DIR/config.json" 2>"$E2E_DIR/serve.log" &
 server=$!
@@ -137,11 +137,11 @@ events() {
 	[[ $n == "$2" ]]
 }
 
-say "Four stale feeds and a missing scanner database"
-sample '(.findings | [.maven,.npm,.nuget,.pypi] | all(.available and .stale)) and (.findings.scan.db_available | not)' \
-	'stale_maven=firing stale_npm=firing stale_nuget=firing stale_pypi=firing stale_trivy=firing'
+say "Five stale feeds and a missing scanner database"
+sample '(.findings | [.go,.maven,.npm,.nuget,.pypi] | all(.available and .stale)) and (.findings.scan.db_available | not)' \
+	'stale_go=firing stale_maven=firing stale_npm=firing stale_nuget=firing stale_pypi=firing stale_trivy=firing'
 sample
-for feed in npm Maven PyPI NuGet; do
+for feed in npm Maven PyPI NuGet Go; do
 	touch "$E2E_DIR/public/$feed/modified_id.csv"
 	name=$(tr '[:upper:]' '[:lower:]' <<<"$feed")
 	sample ".findings.$name | .available and (.stale | not)" "stale_$name=resolved"

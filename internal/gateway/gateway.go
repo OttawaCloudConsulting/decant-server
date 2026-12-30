@@ -163,7 +163,7 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request, id string) {
 		g.fail(w, r, id, http.StatusServiceUnavailable, "identity unavailable", err)
 		return
 	}
-	if g.limits != nil && (req.Kind == adapter.Metadata || req.Kind == adapter.Artifact || req.Kind == adapter.AdvisoryQuery) {
+	if g.limits != nil && (req.Kind == adapter.Metadata || req.Kind == adapter.Artifact || req.Kind == adapter.AdvisoryQuery || req.Kind == adapter.PassThrough) {
 		key := consumer.ID
 		if consumer.Kind == core.ConsumerAnonymous {
 			// Every anonymous client shares one ID, so its source bucket alone limits it.
@@ -191,6 +191,8 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request, id string) {
 		g.feed(w, r, c)
 	case adapter.AdvisoryQuery:
 		g.advisoryQuery(w, r, c)
+	case adapter.PassThrough:
+		g.passThrough(w, r, c)
 	default:
 		g.reply(w, id, http.StatusNotFound, "not found")
 	}

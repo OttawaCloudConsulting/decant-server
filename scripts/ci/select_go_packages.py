@@ -13,8 +13,10 @@ from plan import (
     GO_FULL_FILES,
     changed_paths,
     git_commit_exists,
+    is_load_runner_file,
     is_main_go_file,
     is_oidc_diff_file,
+    is_severity_probe_file,
     is_workflow_file,
 )
 
@@ -111,16 +113,22 @@ def select_packages(
 
     full_fallback = full or changed_files is None
     has_oidc_diff = full_fallback
+    has_severity_probe = full_fallback
+    has_load_runner = full_fallback
     has_main_go = full_fallback
     selected_rel: list[str]
 
     if not full_fallback:
         assert changed_files is not None
         has_oidc_diff = any(is_oidc_diff_file(f) for f in changed_files)
+        has_severity_probe = any(is_severity_probe_file(f) for f in changed_files)
+        has_load_runner = any(is_load_runner_file(f) for f in changed_files)
         if any(is_workflow_file(f) or f in GO_FULL_FILES for f in changed_files):
             full_fallback = True
             has_main_go = True
             has_oidc_diff = True
+            has_severity_probe = True
+            has_load_runner = True
         else:
             main_go_files = [f for f in changed_files if is_main_go_file(f)]
             has_main_go = bool(main_go_files)
@@ -166,6 +174,8 @@ def select_packages(
     return {
         "has_main_go": has_main_go,
         "has_oidc_diff": has_oidc_diff,
+        "has_severity_probe": has_severity_probe,
+        "has_load_runner": has_load_runner,
         "full_fallback": full_fallback,
         "total_packages": len(selected_rel),
         "packages": [to_dot_rel(p) for p in selected_rel],

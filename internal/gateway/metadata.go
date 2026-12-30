@@ -41,6 +41,34 @@ func (g *gateway) metadata(w http.ResponseWriter, r *http.Request, c *call) {
 	}
 	baseURL := g.base(r, c.repo)
 	resp, tag, err := g.renderMetadata(entry, idx, versions, baseURL, pd)
+	if errors.Is(err, adapter.ErrAllWithheld) {
+		if ev, ok := filtered(c, pd); ok {
+			if _, err := g.rec.Record(r.Context(), ev); err != nil {
+				g.fail(w, r, c.id, http.StatusServiceUnavailable, "the audit log is unavailable", err)
+				return
+			}
+		}
+		var d core.Decision
+		for i := range pd.Decisions {
+			if pd.Decisions[i].Withhold() {
+				d = pd.Decisions[i]
+				break
+			}
+		}
+		refusal := adapter.Refusal{Decision: d, RequestID: c.id}
+		if g.publicURL != "" {
+			refusal.Explain, _ = url.Parse(g.publicURL + "/requests/" + c.id)
+		}
+		refResp := c.a.Refuse(c.req, refusal)
+		for k, vs := range refResp.Header {
+			w.Header()[http.CanonicalHeaderKey(k)] = slices.Clone(vs)
+		}
+		w.WriteHeader(refResp.Status)
+		if r.Method != http.MethodHead {
+			sendBytes(w, refResp.Body)
+		}
+		return
+	}
 	if err != nil {
 		g.fail(w, r, c.id, http.StatusBadGateway, "the upstream document could not be rendered", err)
 		return

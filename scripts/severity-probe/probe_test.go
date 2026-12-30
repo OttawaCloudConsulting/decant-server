@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	_ "modernc.org/sqlite"
+)
+
+type fakeRunner struct {
+	rows   []Row
+	onPull func(pkg, ver string) (string, int, error)
+	onList func(pkg string) ([]string, string, error)
+}
+
+func (f fakeRunner) Name() string { return "go" }
+func (f fakeRunner) Rows() []Row  { return f.rows }
+func (f fakeRunner) PullVersion(_ context.Context, _ ProbeConfig, pkg, ver string) (string, int, error) {
+	return f.onPull(pkg, ver)
+}
+func (f fakeRunner) ListVersions(_ context.Context, _ ProbeConfig, pkg string) ([]string, string, error) {
+	return f.onList(pkg)
+}
+func (f fakeRunner) DirectURL(cfg ProbeConfig, pkg, ver string) string {
+	return cfg.GatewayURL + "/" + cfg.Repo + "/" + escapeBang(pkg) + "/@v/" + escapeBang(ver) + ".zip"
+}
+
+func TestRunProbeDesktopSQLiteAndCheckRoute(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "desktop.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE audit_event (
+		id TEXT PRIMARY KEY, request_id TEXT, at INTEGER, kind TEXT, consumer_id TEXT,
+		consumer_kind INTEGER, credential_id TEXT, consumer_groups TEXT, source TEXT, actor TEXT,
+		repo TEXT, ecosystem TEXT, package TEXT, version TEXT, effect INTEGER, enforced INTEGER,
+		basis INTEGER, reason TEXT, rule_id TEXT, finding_ids TEXT, top_severity INTEGER,
+		policy_gen INTEGER, findings_gen INTEGER, detail TEXT
+	)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	seq := 0
+	insert := func(reqID, kind, pkg, ver string, eff, enforced int, reason string, findings []string, topSev int, detail string) {
+		mu.Lock()
+		defer mu.Unlock()
+		seq++
+		fJSON, _ := json.Marshal(findings)
+		_, err := db.Exec(`INSERT INTO audit_event VALUES (?, ?, 1, ?, 'anon', 0, '', '[]', '127.0.0.1', '', 'go', 'go', ?, ?, ?, ?, 1, ?, '', ?, ?, 1, 1, ?)`,
+			"ev-"+string(rune('0'+seq)), reqID, kind, pkg, ver, eff, enforced, reason, string(fJSON), topSev, detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/-/decant/v1/check" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"schema_version":1,"versions":[{"decision":{"version":"v3.0.0","effect":"block","enforced":true,"withhold":true,"reason":"severity_high","data":"complete","findings":[{"id":"GHSA-hp87-p4gw-j4gq","class":"vulnerability","severity":"high"}]}}]}`))
+			return
+		}
+		if r.URL.Path == "/go/gopkg.in/yaml.v3/@v/v3.0.0.zip" {
+			reqID := "req-direct-high"
+			insert(reqID, "artifact_refused", "gopkg.in/yaml.v3", "v3.0.0", 3, 1, "severity_high", []string{"GHSA-hp87-p4gw-j4gq"}, 4, "")
+			w.Header().Set("X-Request-Id", reqID)
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte("decant refused gopkg.in/yaml.v3 v3.0.0 (severity_high), request ID " + reqID + "\n"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer gw.Close()
+
+	row := goRunner{}.Rows()[2] // high: gopkg.in/yaml.v3 v3.0.0
+	runner := fakeRunner{
+		rows: []Row{row},
+		onPull: func(pkg, ver string) (string, int, error) {
+			if ver == "v3.0.1" {
+				insert("req-clean", "artifact_served", "gopkg.in/yaml.v3", "v3.0.1", 1, 1, "no_findings", nil, 0, "")
+				return "", 0, nil
+			}
+			insert("req-pull-high", "artifact_refused", "gopkg.in/yaml.v3", "v3.0.0", 3, 1, "severity_high", []string{"GHSA-hp87-p4gw-j4gq"}, 4, "")
+			return "403 Forbidden", 1, nil
+		},
+		onList: func(pkg string) ([]string, string, error) {
+			insert("req-list", "metadata_filtered", "gopkg.in/yaml.v3", "", 0, 0, "", nil, 0,
+				`{"listed":1,"withheld":1,"passed_through":0,"groups":[{"facts":{"effect":3,"enforced":true,"reason":"severity_high"},"versions":["v3.0.0"]}]}`)
+			return []string{"v3.0.1"}, "gopkg.in/yaml.v3 v3.0.1", nil
+		},
+	}
+
+	ins, err := newDesktopInspector(gw.URL, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ins.Close()
+
+	results := RunProbe(t.Context(), runner, ins, ProbeConfig{GatewayURL: gw.URL, Repo: "go"})
+	if len(results) != 1 || !results[0].OK {
+		t.Fatalf("desktop probe failed: %+v", results)
+	}
+}
+
+func TestRunProbeDetectsMismatch(t *testing.T) {
+	// Server mode where a high vulnerability is mistakenly allowed (200) -> probe must fail.
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/me":
+			w.Write([]byte(`{"name":"root"}`))
+		case strings.HasPrefix(r.URL.Path, "/api/v1/explain"):
+			w.Write([]byte(`{"decisions":[{"version":"v3.0.0","effect":"allow","enforced":true,"withhold":false,"reason":"no_findings","data":"complete","findings":[]}]}`))
+		case strings.HasPrefix(r.URL.Path, "/api/v1/audit"):
+			w.Write([]byte(`{"events":[]}`))
+		case strings.HasPrefix(r.URL.Path, "/api/v1/requests/"):
+			w.Write([]byte(`{"request_id":"req-bad","events":[]}`))
+		}
+	}))
+	defer apiSrv.Close()
+
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request-Id", "req-bad")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer gw.Close()
+
+	row := goRunner{}.Rows()[2]
+	runner := fakeRunner{
+		rows: []Row{row},
+		onPull: func(pkg, ver string) (string, int, error) {
+			return "", 0, nil
+		},
+		onList: func(pkg string) ([]string, string, error) {
+			return []string{"v3.0.0", "v3.0.1"}, "", nil
+		},
+	}
+	ins := newServerInspector(apiSrv.URL, "tok", "")
+	results := RunProbe(t.Context(), runner, ins, ProbeConfig{GatewayURL: gw.URL, Repo: "go"})
+	if len(results) != 1 || results[0].OK || len(results[0].Errors) == 0 {
+		t.Fatalf("expected mismatch failure, got %+v", results)
+	}
+}

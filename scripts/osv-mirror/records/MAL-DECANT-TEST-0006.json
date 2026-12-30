@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.7.3",
+  "id": "MAL-DECANT-TEST-0006",
+  "summary": "Crafted malware record for decant tests: rsc.io/quote v1.5.2",
+  "details": "Not a real advisory. scripts/osv-mirror adds it to a local mirror of the OSV Go export so tests can verify malware hard-blocking for Go modules using the harmless rsc.io/quote v1.5.2 module. It uses OSV's version spelling without a leading v (1.5.2). It never reaches the real OSV bucket.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Go",
+        "name": "rsc.io/quote",
+        "purl": "pkg:golang/rsc.io/quote"
+      },
+      "versions": [
+        "1.5.2"
+      ]
+    }
+  ]
+}

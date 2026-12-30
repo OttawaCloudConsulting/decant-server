@@ -54,11 +54,13 @@ func (s *AgentSkill) Text(name string) (string, error) {
 // AppImage with -version to check what it holds.
 var errShowVersion = errors.New("print the version")
 
-func parseDesktopArgs(args []string) (int, error) {
+func parseDesktopArgs(args []string) (int, desktopOverrides, error) {
 	flags := flag.NewFlagSet("Decant", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	port := flags.Int("port", desktopPort, "local package gateway port")
 	showVersion := flags.Bool("version", false, "print the version and exit")
+	var overrides desktopOverrides
+	registerDesktopTestFlags(flags, &overrides)
 	var filtered []string
 	for _, arg := range args {
 		if !strings.HasPrefix(arg, "-psn_") {
@@ -66,15 +68,15 @@ func parseDesktopArgs(args []string) (int, error) {
 		}
 	}
 	if err := flags.Parse(filtered); err != nil {
-		return 0, err
+		return 0, desktopOverrides{}, err
 	}
 	if flags.NArg() != 0 {
-		return 0, fmt.Errorf("unexpected argument %q. Use -port followed by a port number", flags.Arg(0))
+		return 0, desktopOverrides{}, fmt.Errorf("unexpected argument %q. Use -port followed by a port number", flags.Arg(0))
 	}
 	if *showVersion {
-		return 0, errShowVersion
+		return 0, desktopOverrides{}, errShowVersion
 	}
-	return *port, nil
+	return *port, overrides, nil
 }
 
 func desktopConfig(root string, port int) (config, error) {
@@ -92,6 +94,7 @@ func desktopConfig(root string, port int) (config, error) {
 			{ID: "pypi", Ecosystem: core.PyPI, Upstream: "https://pypi.org/", ArtifactOrigins: map[string]string{files: files}},
 			{ID: "maven", Ecosystem: core.Maven, Upstream: "https://repo.maven.apache.org/maven2/"},
 			{ID: "nuget", Ecosystem: core.NuGet, Upstream: "https://api.nuget.org/"},
+			{ID: "go", Ecosystem: core.Go, Upstream: "https://proxy.golang.org/"},
 		},
 	}
 	cfg.Listen.Gateway = fmt.Sprintf("127.0.0.1:%d", port)
@@ -171,11 +174,12 @@ func userDesktopDirs(goos string) (desktopDirs, error) {
 	}, nil
 }
 
-func desktop(port int, window func(http.Handler, desktopDirs) error) error {
+func desktop(port int, overrides desktopOverrides, window func(http.Handler, desktopDirs) error) error {
 	dirs, err := userDesktopDirs(runtime.GOOS)
 	if err != nil {
 		return err
 	}
+	dirs = overrides.applyDirs(dirs)
 	for _, dir := range []string{dirs.Data, dirs.Trivy} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return err
@@ -190,6 +194,9 @@ func desktop(port int, window func(http.Handler, desktopDirs) error) error {
 		return err
 	}
 	cfg.TrivyCacheDir = dirs.Trivy
+	if err := overrides.applyConfig(&cfg); err != nil {
+		return err
+	}
 	open := func(site http.Handler) error { return window(site, dirs) }
 	return runWithOptions(context.Background(), cfg, "", open, runOptions{updates: desktopUpdates(dirs.Update)})
 }

@@ -18,6 +18,9 @@ from pathlib import Path
 WORKFLOW_PREFIXES = (".github/workflows/", "scripts/ci/")
 GO_FULL_FILES = frozenset({"go.mod", "go.sum", "versions.conf"})
 OIDC_DIFF_PREFIX = "scripts/oidc-diff/"
+SEVERITY_PROBE_PREFIX = "scripts/severity-probe/"
+LOAD_RUNNER_PREFIX = "scripts/load-runner/"
+ORACLE_GO_PREFIX = "scripts/vercmp-crosscheck/oracle-go/"
 
 IMAGE_PR_EXACT_FILES = frozenset(
     {
@@ -126,8 +129,25 @@ def is_oidc_diff_file(path: str) -> bool:
     return path.startswith(OIDC_DIFF_PREFIX)
 
 
+def is_severity_probe_file(path: str) -> bool:
+    return path.startswith(SEVERITY_PROBE_PREFIX)
+
+
+def is_load_runner_file(path: str) -> bool:
+    return path.startswith(LOAD_RUNNER_PREFIX)
+
+
+def is_oracle_go_file(path: str) -> bool:
+    return path.startswith(ORACLE_GO_PREFIX)
+
+
 def is_main_go_file(path: str) -> bool:
-    if is_oidc_diff_file(path):
+    if (
+        is_oidc_diff_file(path)
+        or is_severity_probe_file(path)
+        or is_load_runner_file(path)
+        or is_oracle_go_file(path)
+    ):
         return False
     if path in GO_FULL_FILES:
         return True
@@ -174,6 +194,8 @@ def classify_paths(
             "workflow_changed": True,
             "need_main_go": True,
             "need_oidc_diff": True,
+            "need_severity_probe": True,
+            "need_load_runner": True,
             "need_go": True,
             "go_full": True,
             "go_force_uncached": True,
@@ -185,7 +207,9 @@ def classify_paths(
     go_deps_changed = any(f in GO_FULL_FILES for f in changed_files)
     need_main_go = any(is_main_go_file(f) for f in changed_files)
     need_oidc_diff = any(is_oidc_diff_file(f) for f in changed_files)
-    need_go = need_main_go or need_oidc_diff
+    need_severity_probe = any(is_severity_probe_file(f) for f in changed_files)
+    need_load_runner = any(is_load_runner_file(f) for f in changed_files)
+    need_go = need_main_go or need_oidc_diff or need_severity_probe or need_load_runner
     # Unverified pushes to main run the full Go suite when main Go files changed.
     go_full = go_deps_changed or (event_name == "push" and need_main_go)
     go_force_uncached = go_deps_changed
@@ -197,6 +221,8 @@ def classify_paths(
         "workflow_changed": False,
         "need_main_go": need_main_go,
         "need_oidc_diff": need_oidc_diff,
+        "need_severity_probe": need_severity_probe,
+        "need_load_runner": need_load_runner,
         "need_go": need_go,
         "go_full": go_full,
         "go_force_uncached": go_force_uncached,

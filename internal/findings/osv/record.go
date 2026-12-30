@@ -112,6 +112,13 @@ func parseRecord(b []byte, id, dir string) record {
 			if err != nil {
 				return defective(b, id, dir, modified, err.Error())
 			}
+			if eco == core.Go {
+				for i := range ranges {
+					ranges[i].Introduced = padGoBound(ranges[i].Introduced)
+					ranges[i].Fixed = padGoBound(ranges[i].Fixed)
+					ranges[i].LastAffected = padGoBound(ranges[i].LastAffected)
+				}
+			}
 			set.Ranges = append(set.Ranges, ranges...)
 		}
 	}
@@ -161,6 +168,53 @@ func pairEvents(events []map[string]string) ([]core.VersionRange, error) {
 		out = append(out, *open)
 	}
 	return out, nil
+}
+
+// padGoBound pads a short Go range bound's numeric core with zeros to three components
+// (e.g., "3.4" -> "3.4.0", "2.10-rc2" -> "2.10.0-rc2", "136" -> "136.0.0").
+// Called after pairEvents turns OSV's "0" into an empty open lower bound.
+// Malformed numeric parts (such as leading zeros like "1.07") are returned unchanged so
+// vercmp reports them as unparseable rather than guessing.
+func padGoBound(s string) string {
+	if s == "" {
+		return ""
+	}
+	v := s
+	hasV := false
+	if v[0] == 'v' {
+		hasV = true
+		v = v[1:]
+	}
+	end := len(v)
+	for i := range len(v) {
+		if v[i] == '-' || v[i] == '+' {
+			end = i
+			break
+		}
+	}
+	num, rest := v[:end], v[end:]
+	dots := strings.Count(num, ".")
+	if dots > 1 {
+		return s
+	}
+	for part := range strings.SplitSeq(num, ".") {
+		if len(part) == 0 || (len(part) > 1 && part[0] == '0') {
+			return s
+		}
+		for i := range len(part) {
+			if part[i] < '0' || part[i] > '9' {
+				return s
+			}
+		}
+	}
+	pad := ".0"
+	if dots == 0 {
+		pad = ".0.0"
+	}
+	if hasV {
+		return "v" + num + pad + rest
+	}
+	return num + pad + rest
 }
 
 // defective keeps what a broken record still says: the normalized names of the packages it

@@ -15,6 +15,7 @@ var ghsa = credit{"GitHub Advisory Database", "https://github.com/advisories", "
 // Trivy DB data-source ID (lower case). Licences are as recorded for launch review LIC-14.
 var credits = map[string]credit{
 	"GHSA":   ghsa,
+	"GO":     {"Go Vulnerability Database", "https://pkg.go.dev/vuln/", "CC-BY-4.0"},
 	"MAL":    {"OpenSSF Malicious Packages", "https://github.com/ossf/malicious-packages", "Apache-2.0"},
 	"PYSEC":  {"PyPA Advisory Database", "https://github.com/pypa/advisory-database", "CC-BY-4.0"},
 	"OSV":    {"OSS-Fuzz vulnerabilities", "https://github.com/google/oss-fuzz-vulns", "CC-BY-4.0"},

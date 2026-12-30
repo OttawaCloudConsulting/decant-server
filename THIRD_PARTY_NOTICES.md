@@ -102,6 +102,7 @@ Each file records its source and the upstream version in its first lines. The ve
 | `internal/vercmp/testdata/pep440-order.json` | packaging 26.2, `tests/test_version.py` | Apache-2.0 or BSD-2-Clause. Used under Apache-2.0. Copyright (c) Donald Stufft and individual contributors. |
 | `internal/vercmp/testdata/semver-order.json` | node-semver 7.8.6, `test/fixtures` | ISC. Copyright (c) Isaac Z. Schlueter and Contributors. |
 | `internal/vercmp/testdata/nuget-order.json` | Our own version strings. Results from NuGet.Versioning 8.0.0. | Project licence. |
+| `internal/vercmp/testdata/go-order.json` | Our own version strings. Results from `golang.org/x/mod` v0.44.0. | Project licence. |
 
 ### Advisory data
 
@@ -118,12 +119,13 @@ The records in the two samples come from these sources, by identifier prefix. `n
 | Prefix | Source | Licence |
 |---|---|---|
 | `GHSA-` | [GitHub Advisory Database](https://github.com/github/advisory-database) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| `GO-` | [Go Vulnerability Database](https://pkg.go.dev/vuln/) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | `PYSEC-` | [PyPI Advisory Database](https://github.com/pypa/advisory-database) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | `MAL-` | [OpenSSF Malicious Packages](https://github.com/ossf/malicious-packages) | Apache-2.0 |
 
 `renovate-ranges.json` and `pypi-ranges.json` in `internal/vercmp/testdata` are not advisory data. They are ranges that we generated over the version numbers a package has published.
 
-The 12 advisory files under `cmd/decant/internal/agentfixture/osv/` are our own synthetic advisories under the project's licence, not copies from the GitHub Advisory Database or OpenSSF Malicious Packages. Eleven use identifiers starting with `GHSA-fixture-` and one uses `MAL-fixture-malware`, only to match the identifier prefixes those sources use. They are embedded only in tests and in the local test launcher built with the `agentfixture` Go build tag (`cmd/decant/main_agentfixture.go`), not in release binaries or the container image.
+The 13 advisory files under `cmd/decant/internal/agentfixture/osv/` are our own synthetic advisories under the project's licence, not copies from the GitHub Advisory Database or OpenSSF Malicious Packages. Twelve use identifiers starting with `GHSA-fixture-` and one uses `MAL-fixture-malware`, only to match the identifier prefixes those sources use. They are embedded only in tests and in the local test launcher built with the `agentfixture` Go build tag (`cmd/decant/main_agentfixture.go`), not in release binaries or the container image.
 
 ### Recorded registry responses
 
@@ -135,6 +137,7 @@ The 12 advisory files under `cmd/decant/internal/agentfixture/osv/` are our own 
 | PyPI (`pypi.org`) | `docutils`, `numpy`, `requests`, `six` |
 | Maven Central (`repo.maven.apache.org`) | `asm:asm`, `com.google.code.gson:gson`, `dom4j:dom4j`, `javax.activation:activation`, `org.apache.maven:maven-core`, `org.apache.maven.plugins` |
 | NuGet (`api.nuget.org`) | `AWSSDK.Core`, `Newtonsoft.Json`, `Polly` |
+| Go module mirror (`proxy.golang.org`) | `github.com/Masterminds/goutils`, `github.com/aws/aws-sdk-go`, `github.com/gorilla/websocket`, `gopkg.in/yaml.v3`, `rsc.io/quote` |
 
 The files are not exactly what the registries served. We changed them in these ways:
 
@@ -143,7 +146,7 @@ The files are not exactly what the registries served. We changed them in these w
 - `scripts/redact-fixtures` replaced each README, description, release note, licence text, and deprecation message longer than 200 characters with a short placeholder.
 - Each `.headers` file keeps only some of the response headers. The headers describe the response as it was served, before these changes.
 
-The Maven Central files are as served.
+The Maven Central and Go module mirror files are as served (version lists, `.info` timestamps/VCS origin metadata, and `go.mod` files only; no source archives).
 
 These files are metadata: version lists, checksums, and short descriptions. They are not under decant's licence. Text in them belongs to the project that wrote it, under that project's licence. Most of the files name it. Some do not, or name several: the `docutils` record names BSD, GPL, and public domain. No package content is included.
 

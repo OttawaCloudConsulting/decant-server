@@ -104,6 +104,7 @@ const clients: Record<string, [string, string]> = {
   pypi: ['pip index', 'simple/'],
   maven: ['Maven mirror', ''],
   nuget: ['NuGet source', 'v3/index.json'],
+  go: ['Go proxy', ''],
 }
 
 function scannerStatus(state?: string) {

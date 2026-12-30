@@ -18,6 +18,7 @@ const (
 	Plumbing                      // a repository document built from the gateway's base URL alone (NuGet service index)
 	AdvisoryFeed                  // the versions decant warns this consumer about (NuGet VulnerabilityInfo)
 	AdvisoryQuery                 // a client-supplied list of package versions (npm audit bulk)
+	PassThrough                   // an upstream document passed through without version filtering or decision events
 )
 
 type Request struct {
@@ -56,6 +57,20 @@ type PackageQuery struct {
 }
 
 var ErrQueryTooLarge = errors.New("too many packages or versions in advisory query")
+
+// ErrAllWithheld is returned by Index.Render when a single-version metadata endpoint
+// (such as Go's /@latest) has no allowed version to serve and must answer with Refuse
+// without caching or an ETag.
+var ErrAllWithheld = errors.New("adapter: all versions withheld")
+
+// PassThroughRenderer is an optional interface for adapters whose Parse returns PassThrough
+// requests and that control headers or transform the cached upstream document (for example,
+// setting Content-Type for Go .info/.mod or rewriting PHP metadata). When an adapter does not
+// implement it, gateway serves the cached bytes with their upstream Content-Type (or
+// application/octet-stream if absent).
+type PassThroughRenderer interface {
+	RenderPassThrough(req Request, base *url.URL, doc RawDocument) (core.Response, error)
+}
 
 // Plumber is an adapter whose Parse returns Plumbing requests. gateway type-asserts it, and
 // answers 404 to a Plumbing request when the adapter lacks it.

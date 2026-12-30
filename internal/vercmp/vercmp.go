@@ -45,6 +45,8 @@ func For(e core.Ecosystem) (Comparer, bool) {
 		return nugetComparer{}, true
 	case core.Maven:
 		return mavenComparer{}, true
+	case core.Go:
+		return goComparer{}, true
 	case core.Helm:
 		return helmComparer{}, true
 	}
@@ -55,7 +57,7 @@ func For(e core.Ecosystem) (Comparer, bool) {
 // and interval pruning agree with linear comparison. Maven's order is not transitive.
 func isTransitive(c Comparer) bool {
 	switch c.(type) {
-	case npmComparer, pypiComparer, nugetComparer, helmComparer:
+	case npmComparer, pypiComparer, nugetComparer, goComparer, helmComparer:
 		return true
 	}
 	return false
@@ -76,6 +78,10 @@ func fastCmp(a, b Version) (int, error) {
 	case *nugetVersion:
 		if vb, ok := b.(*nugetVersion); ok {
 			return compareNuGet(va, vb), nil
+		}
+	case *goVersion:
+		if vb, ok := b.(*goVersion); ok {
+			return compareGo(va, vb), nil
 		}
 	}
 	return a.Compare(b)
@@ -673,6 +679,13 @@ func (ms *MatcherSet) MatchStringMask(s string) (inMask, openMask uint64, parsed
 		}
 		inMask, openMask = ms.matchMask(&pv)
 		return inMask, openMask, true
+	case goComparer:
+		var gv goVersion
+		if !parseGoInto(s, &gv) {
+			return 0, 0, false
+		}
+		inMask, openMask = ms.matchMask(&gv)
+		return inMask, openMask, true
 	default:
 		pv, err := ms.c.Parse(s)
 		if err != nil {
@@ -864,6 +877,13 @@ func (ms *MatcherSet) MatchString(s string, out []uint8) (parsed bool) {
 			return false
 		}
 		ms.Match(&pv, out)
+		return true
+	case goComparer:
+		var gv goVersion
+		if !parseGoInto(s, &gv) {
+			return false
+		}
+		ms.Match(&gv, out)
 		return true
 	default:
 		pv, err := ms.c.Parse(s)
