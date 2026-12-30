@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/OttawaCloudConsulting/decant-server/internal/core"
 	"github.com/OttawaCloudConsulting/decant-server/internal/store"
 )
 
@@ -44,8 +46,9 @@ const (
 	// has no deadline, because all.zip can take minutes to arrive.
 	stallTimeout = time.Minute
 
-	multiInsertRows = 50
-	maxScratchBuf   = 256 << 10
+	multiInsertRows  = 50
+	multiInsertAff10 = 10
+	maxScratchBuf    = 256 << 10
 )
 
 var (
@@ -54,6 +57,18 @@ var (
 	insertAffectedMulti = `INSERT INTO osv_affected (ecosystem, package, advisory_id, versions) VALUES ` +
 		strings.TrimSuffix(strings.Repeat("(?,?,?,?),", multiInsertRows), ",")
 )
+
+func insertAdvisoryMultiSQL(eco string, rows int) string {
+	tuple := "('" + eco + "',?,?,?,?,?,?,?),"
+	return `INSERT INTO osv_advisory (ecosystem, id, modified, withdrawn, class, severity, summary, aliases) VALUES ` +
+		strings.TrimSuffix(strings.Repeat(tuple, rows), ",")
+}
+
+func insertAffectedMultiSQL(eco string, rows int) string {
+	tuple := "('" + eco + "',?,?,?),"
+	return `INSERT INTO osv_affected (ecosystem, package, advisory_id, versions) VALUES ` +
+		strings.TrimSuffix(strings.Repeat(tuple, rows), ",")
+}
 
 // limits holds the bounds above, so that tests can shorten them.
 type limits struct {
@@ -141,69 +156,232 @@ func (s *Source) Run(ctx context.Context) error {
 	}
 }
 
-// bufReaderAt buffers ReadAt calls across a small set of pages so parallel zip workers
-// reading disjoint contiguous ranges do not evict each other's window.
-type bufReaderPage struct {
+const (
+	braPageShift = 15 // 32 KiB aligned pages
+	braPageSize  = 1 << braPageShift
+	braPageMask  = braPageSize - 1
+)
+
+// bufReaderAt buffers ReadAt calls across sharded, RWMutex-protected 32 KiB aligned pages
+// so parallel zip workers reading disjoint ranges hit independent slots without lock contention.
+type braSlot struct {
+	mu  sync.RWMutex
 	buf []byte
 	off int64
 	n   int
-	use uint64
 }
 
 type bufReaderAt struct {
-	mu    sync.Mutex
 	r     io.ReaderAt
-	pages []bufReaderPage
-	clock uint64
+	slots []braSlot
+	mask  int64
 }
 
-func newBufReaderAt(r io.ReaderAt, slots, pageSize int) *bufReaderAt {
-	backing := make([]byte, slots*pageSize)
-	pages := make([]bufReaderPage, slots)
-	for i := range slots {
-		pages[i].buf = backing[i*pageSize : (i+1)*pageSize]
+func newBufReaderAt(r io.ReaderAt, numSlots int) *bufReaderAt {
+	n := 1
+	for n < numSlots {
+		n <<= 1
 	}
-	return &bufReaderAt{r: r, pages: pages}
+	backing := make([]byte, n*braPageSize)
+	slots := make([]braSlot, n)
+	for i := range n {
+		slots[i].buf = backing[i*braPageSize : (i+1)*braPageSize]
+		slots[i].off = -1
+	}
+	return &bufReaderAt{r: r, slots: slots, mask: int64(n - 1)}
 }
 
 func (b *bufReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	pageSize := len(b.pages[0].buf)
-	if len(p) >= pageSize {
+	inPageOff := off & braPageMask
+	if inPageOff+int64(len(p)) > braPageSize {
 		return b.r.ReadAt(p, off)
 	}
-	b.mu.Lock()
-	b.clock++
-	tick := b.clock
-	victim := 0
-	for i := range b.pages {
-		pg := &b.pages[i]
-		if pg.n > 0 && off >= pg.off && off+int64(len(p)) <= pg.off+int64(pg.n) {
-			pg.use = tick
-			n := copy(p, pg.buf[off-pg.off:off-pg.off+int64(len(p))])
-			b.mu.Unlock()
+	pageOff := off &^ braPageMask
+	slot := &b.slots[(pageOff>>braPageShift)&b.mask]
+
+	slot.mu.RLock()
+	if slot.off == pageOff {
+		if inPageOff >= int64(slot.n) {
+			slot.mu.RUnlock()
+			return 0, io.EOF
+		}
+		avail := int64(slot.n) - inPageOff
+		if int64(len(p)) <= avail {
+			n := copy(p, slot.buf[inPageOff:inPageOff+int64(len(p))])
+			slot.mu.RUnlock()
 			return n, nil
 		}
-		if pg.use < b.pages[victim].use {
-			victim = i
+		n := copy(p, slot.buf[inPageOff:slot.n])
+		slot.mu.RUnlock()
+		return n, io.EOF
+	}
+	slot.mu.RUnlock()
+
+	slot.mu.Lock()
+	if slot.off != pageOff {
+		rn, err := b.r.ReadAt(slot.buf, pageOff)
+		if rn == 0 && err != nil {
+			slot.mu.Unlock()
+			return 0, err
+		}
+		slot.off = pageOff
+		slot.n = rn
+		if err != nil && err != io.EOF && inPageOff+int64(len(p)) > int64(rn) {
+			n := 0
+			if inPageOff < int64(rn) {
+				n = copy(p, slot.buf[inPageOff:rn])
+			}
+			slot.mu.Unlock()
+			return n, err
 		}
 	}
-	pg := &b.pages[victim]
-	rn, err := b.r.ReadAt(pg.buf, off)
-	pg.off = off
-	pg.n = rn
-	pg.use = tick
-	copied := copy(p, pg.buf[:rn])
-	b.mu.Unlock()
-	if copied == len(p) {
-		return copied, nil
+	if inPageOff >= int64(slot.n) {
+		slot.mu.Unlock()
+		return 0, io.EOF
 	}
+	avail := int64(slot.n) - inPageOff
+	if int64(len(p)) <= avail {
+		n := copy(p, slot.buf[inPageOff:inPageOff+int64(len(p))])
+		slot.mu.Unlock()
+		return n, nil
+	}
+	n := copy(p, slot.buf[inPageOff:slot.n])
+	slot.mu.Unlock()
+	return n, io.EOF
+}
+
+// sliceByteReader is a minimal zero-allocation io.Reader + io.ByteReader over an in-memory
+// compressed entry, eliminating bufio.Reader.ReadByte overhead inside compress/flate.
+type sliceByteReader struct {
+	b []byte
+	i int
+}
+
+func (r *sliceByteReader) Reset(b []byte) {
+	r.b = b
+	r.i = 0
+}
+
+func (r *sliceByteReader) Read(p []byte) (int, error) {
+	if r.i >= len(r.b) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.b[r.i:])
+	r.i += n
+	return n, nil
+}
+
+func (r *sliceByteReader) ReadByte() (byte, error) {
+	if r.i >= len(r.b) {
+		return 0, io.EOF
+	}
+	c := r.b[r.i]
+	r.i++
+	return c, nil
+}
+
+type zipEntryReader struct {
+	ra      io.ReaderAt
+	sbr     sliceByteReader
+	fr      io.ReadCloser
+	compBuf []byte
+	buf     []byte
+}
+
+func newZipEntryReader(ra io.ReaderAt) *zipEntryReader {
+	return &zipEntryReader{
+		ra:      ra,
+		compBuf: make([]byte, 0, 4<<10),
+		buf:     make([]byte, 0, 16<<10),
+	}
+}
+
+func (w *zipEntryReader) readEntry(zf *zip.File) ([]byte, error) {
+	if zf.Flags&0x8 == 0 &&
+		zf.CompressedSize64 <= maxRecord &&
+		zf.UncompressedSize64 <= maxRecord &&
+		(zf.Method == zip.Deflate || zf.Method == zip.Store) {
+		if b, ok := w.readEntryFast(zf); ok {
+			return b, nil
+		}
+	}
+	var err error
+	w.buf, err = readEntryInto(zf, w.buf)
+	return w.buf, err
+}
+
+func (w *zipEntryReader) readEntryFast(zf *zip.File) ([]byte, bool) {
+	dataOff, err := zf.DataOffset()
 	if err != nil {
-		return copied, err
+		return nil, false
 	}
-	return copied, io.EOF
+	compSize := int(zf.CompressedSize64)
+	if compSize > cap(w.compBuf) {
+		w.compBuf = make([]byte, compSize)
+	}
+	comp := w.compBuf[:compSize]
+	if compSize > 0 {
+		n, err := w.ra.ReadAt(comp, dataOff)
+		if n != compSize || (err != nil && err != io.EOF) {
+			return nil, false
+		}
+	}
+	if zf.Method == zip.Store {
+		if uint64(compSize) != zf.UncompressedSize64 || crc32.ChecksumIEEE(comp) != zf.CRC32 {
+			return nil, false
+		}
+		return comp, true
+	}
+	w.sbr.Reset(comp)
+	if w.fr == nil {
+		w.fr = flate.NewReader(&w.sbr)
+	} else if err := w.fr.(flate.Resetter).Reset(&w.sbr, nil); err != nil {
+		return nil, false
+	}
+	want := int(zf.UncompressedSize64)
+	if want+1 > cap(w.buf) {
+		w.buf = make([]byte, 0, want+1)
+	} else {
+		w.buf = w.buf[:0]
+	}
+	for {
+		if len(w.buf) == cap(w.buf) {
+			if len(w.buf) > maxRecord {
+				return nil, false
+			}
+			nextCap := min(max(cap(w.buf)*2, 4096), maxRecord+1)
+			nb := make([]byte, len(w.buf), nextCap)
+			copy(nb, w.buf)
+			w.buf = nb
+		}
+		n, rerr := w.fr.Read(w.buf[len(w.buf):cap(w.buf)])
+		w.buf = w.buf[:len(w.buf)+n]
+		if len(w.buf) > maxRecord {
+			return nil, false
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return nil, false
+		}
+	}
+	if len(w.buf) != want || crc32.ChecksumIEEE(w.buf) != zf.CRC32 {
+		return nil, false
+	}
+	return w.buf, true
+}
+
+func (w *zipEntryReader) trimScratch() {
+	if cap(w.compBuf) > maxScratchBuf {
+		w.compBuf = make([]byte, 0, 4<<10)
+	}
+	if cap(w.buf) > maxScratchBuf {
+		w.buf = make([]byte, 0, 16<<10)
+	}
 }
 
 type flateHolder struct {
@@ -277,8 +455,9 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 	if err != nil {
 		return res, err
 	}
-	workers := min(6, runtime.GOMAXPROCS(0))
-	bra := newBufReaderAt(f, max(workers, 2), 32<<10)
+	workers := min(8, runtime.GOMAXPROCS(0))
+	slots := min(8, max(1, int((size+braPageSize-1)/braPageSize)))
+	bra := newBufReaderAt(f, slots)
 	z, err := zip.NewReader(bra, size)
 	if err != nil {
 		return res, fmt.Errorf("all.zip: %w", err)
@@ -306,18 +485,19 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 	defer cancelLoad()
 
 	type writeJob struct {
-		recs   []record
+		recs   []loadRecord
 		fresh  bool
 		bufIdx int
 	}
+	batchCap := min(chunk, max(1, len(z.File)))
 	numBufs := 2
 	if workers <= 2 {
 		numBufs = 1
 	}
-	var recsBufs [2][]record
+	var recsBufs [2][]loadRecord
 	freeCh := make(chan int, numBufs)
 	for i := range numBufs {
-		recsBufs[i] = make([]record, chunk)
+		recsBufs[i] = make([]loadRecord, batchCap)
 		freeCh <- i
 	}
 	workCh := make(chan writeJob, 1)
@@ -327,9 +507,11 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 	writerWG.Add(1)
 	go func() {
 		defer writerWG.Done()
+		advArgs := make([]any, 0, multiInsertRows*7)
+		affArgs := make([]any, 0, multiInsertRows*3)
 		for job := range workCh {
 			if writeErr == nil {
-				if err := s.writeBatch(loadCtx, job.recs, start, &res, job.fresh); err != nil {
+				if err := s.writeLoadBatch(loadCtx, job.recs, start, &res, job.fresh, advArgs[:0], affArgs[:0]); err != nil {
 					writeErr = err
 					cancelLoad()
 				}
@@ -341,7 +523,7 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 
 	type parseTask struct {
 		entries []zipEntry
-		out     []record
+		out     []loadRecord
 	}
 	var parseTasks chan parseTask
 	var parseDone sync.WaitGroup
@@ -353,19 +535,17 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 			go func() {
 				defer workerWG.Done()
 				parser := newRecordParser()
-				buf := make([]byte, 0, 16<<10)
+				zr := newZipEntryReader(bra)
 				for task := range parseTasks {
 					for i, e := range task.entries {
-						var err error
-						buf, err = readEntryInto(e.zf, buf)
+						buf, err := zr.readEntry(e.zf)
 						if err != nil {
-							task.out[i] = record{id: e.id, defect: err.Error()}
+							task.out[i] = loadRecord{id: e.id, defect: err.Error()}
 						} else {
-							task.out[i] = parser.parse(buf, e.id, s.dir)
+							task.out[i] = parser.parseEncoded(buf, e.id, s.dir)
 						}
-						if cap(buf) > maxScratchBuf {
-							buf = make([]byte, 0, 16<<10)
-						}
+						zr.trimScratch()
+						parser.trimScratch()
 					}
 					parseDone.Done()
 				}
@@ -374,13 +554,13 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 	}
 
 	var singleParser *recordParser
-	var singleBuf []byte
+	var singleZR *zipEntryReader
 	if workers == 1 {
 		singleParser = newRecordParser()
-		singleBuf = make([]byte, 0, 16<<10)
+		singleZR = newZipEntryReader(bra)
 	}
 
-	batchEntries := make([]zipEntry, 0, chunk)
+	batchEntries := make([]zipEntry, 0, batchCap)
 	flush := func() bool {
 		if len(batchEntries) == 0 {
 			return true
@@ -394,16 +574,14 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 		out := recsBufs[bufIdx][:len(batchEntries)]
 		if workers == 1 {
 			for i, e := range batchEntries {
-				var err error
-				singleBuf, err = readEntryInto(e.zf, singleBuf)
+				buf, err := singleZR.readEntry(e.zf)
 				if err != nil {
-					out[i] = record{id: e.id, defect: err.Error()}
+					out[i] = loadRecord{id: e.id, defect: err.Error()}
 				} else {
-					out[i] = singleParser.parse(singleBuf, e.id, s.dir)
+					out[i] = singleParser.parseEncoded(buf, e.id, s.dir)
 				}
-				if cap(singleBuf) > maxScratchBuf {
-					singleBuf = make([]byte, 0, 64<<10)
-				}
+				singleZR.trimScratch()
+				singleParser.trimScratch()
 			}
 		} else {
 			n := len(batchEntries)
@@ -817,6 +995,331 @@ func (b *stallBody) Close() error {
 // record's modified time is stored no later than start, the sync's start.
 func (s *Source) write(ctx context.Context, batch []record, start time.Time, res *SyncResult) error {
 	return s.writeBatch(ctx, batch, start, res, false)
+}
+
+var (
+	emptyAliasesAny any = "[]"
+	classAny            = [...]any{
+		core.Vulnerability: "vulnerability",
+		core.Malware:       "malware",
+	}
+	severityAny = [...]any{
+		core.SeverityUnrated:  "unrated",
+		core.SeverityLow:      "low",
+		core.SeverityMedium:   "medium",
+		core.SeverityHigh:     "high",
+		core.SeverityCritical: "critical",
+	}
+)
+
+func (s *Source) writeLoadBatch(ctx context.Context, batch []loadRecord, start time.Time, res *SyncResult, fresh bool, advArgs, affArgs []any) error {
+	if len(batch) == 0 {
+		return nil
+	}
+	eco := string(s.eco)
+	ecoAny := any(eco)
+	var cntAdvisory, cntWithdrawn, cntDefective, cntOlder int
+	s.syncing.Store(true)
+	s.invalidateCache()
+	defer func() {
+		s.invalidateCache()
+		s.syncing.Store(false)
+	}()
+	advMultiSQL, advSingleSQL := s.advMultiSQL, s.advSingleSQL
+	affMultiSQL, affMulti10SQL, affSingleSQL := s.affMultiSQL, s.affMulti10SQL, s.affSingleSQL
+	if s.eco != s.cachedEco {
+		advMultiSQL = insertAdvisoryMultiSQL(eco, multiInsertRows)
+		advSingleSQL = insertAdvisoryMultiSQL(eco, 1)
+		affMultiSQL = insertAffectedMultiSQL(eco, multiInsertRows)
+		affMulti10SQL = insertAffectedMultiSQL(eco, multiInsertAff10)
+		affSingleSQL = insertAffectedMultiSQL(eco, 1)
+	}
+	err := s.db.Write(ctx, func(tx store.Tx) error {
+		cntAdvisory, cntWithdrawn, cntDefective, cntOlder = 0, 0, 0, 0
+
+		if fresh {
+			var (
+				stAdvMulti   *sql.Stmt
+				stAdvSingle  *sql.Stmt
+				stAffMulti   *sql.Stmt
+				stAffMulti10 *sql.Stmt
+				stAffSingle  *sql.Stmt
+				stDef        *sql.Stmt
+				stDefPkg     *sql.Stmt
+			)
+			advArgs = advArgs[:0]
+			affArgs = affArgs[:0]
+			flushAdv := func() error {
+				if len(advArgs) == 0 {
+					return nil
+				}
+				if len(advArgs) == multiInsertRows*7 {
+					if stAdvMulti == nil {
+						var err error
+						if stAdvMulti, err = tx.Prepare(advMultiSQL); err != nil {
+							return err
+						}
+					}
+					if _, err := stAdvMulti.Exec(advArgs...); err != nil {
+						return err
+					}
+					clear(advArgs)
+					advArgs = advArgs[:0]
+					return nil
+				}
+				if stAdvSingle == nil {
+					var err error
+					if stAdvSingle, err = tx.Prepare(advSingleSQL); err != nil {
+						return err
+					}
+				}
+				for i := 0; i < len(advArgs); i += 7 {
+					if _, err := stAdvSingle.Exec(advArgs[i : i+7]...); err != nil {
+						return err
+					}
+				}
+				clear(advArgs)
+				advArgs = advArgs[:0]
+				return nil
+			}
+			flushAff := func() error {
+				if len(affArgs) == 0 {
+					return nil
+				}
+				if len(affArgs) == multiInsertRows*3 {
+					if stAffMulti == nil {
+						var err error
+						if stAffMulti, err = tx.Prepare(affMultiSQL); err != nil {
+							return err
+						}
+					}
+					if _, err := stAffMulti.Exec(affArgs...); err != nil {
+						return err
+					}
+					clear(affArgs)
+					affArgs = affArgs[:0]
+					return nil
+				}
+				i := 0
+				if len(affArgs) >= multiInsertAff10*3 {
+					if stAffMulti10 == nil {
+						var err error
+						if stAffMulti10, err = tx.Prepare(affMulti10SQL); err != nil {
+							return err
+						}
+					}
+					for ; i+multiInsertAff10*3 <= len(affArgs); i += multiInsertAff10 * 3 {
+						if _, err := stAffMulti10.Exec(affArgs[i : i+multiInsertAff10*3]...); err != nil {
+							return err
+						}
+					}
+				}
+				if i < len(affArgs) {
+					if stAffSingle == nil {
+						var err error
+						if stAffSingle, err = tx.Prepare(affSingleSQL); err != nil {
+							return err
+						}
+					}
+					for ; i < len(affArgs); i += 3 {
+						if _, err := stAffSingle.Exec(affArgs[i : i+3]...); err != nil {
+							return err
+						}
+					}
+				}
+				clear(affArgs)
+				affArgs = affArgs[:0]
+				return nil
+			}
+
+			for i := range batch {
+				r := &batch[i]
+				if r.modified.After(start) {
+					r.modified = start
+				}
+				if r.defect != "" {
+					if stDef == nil {
+						var err error
+						if stDef, err = tx.Prepare(upsertDefective); err != nil {
+							return err
+						}
+					}
+					if _, err := stDef.Exec(ecoAny, r.id, unixNano(r.modified), r.defect); err != nil {
+						return fmt.Errorf("record %s: %w", r.id, err)
+					}
+					if len(r.affected) > 0 {
+						if stDefPkg == nil {
+							var err error
+							if stDefPkg, err = tx.Prepare(insertDefectPkg); err != nil {
+								return err
+							}
+						}
+						for _, a := range r.affected {
+							if _, err := stDefPkg.Exec(ecoAny, a.pkg, r.id); err != nil {
+								return fmt.Errorf("record %s: %w", r.id, err)
+							}
+						}
+					}
+					cntDefective++
+					continue
+				}
+				var alAny any = emptyAliasesAny
+				if r.aliasesJSON != "" && r.aliasesJSON != "[]" {
+					alAny = r.aliasesJSON
+				}
+				var withdrawn any
+				if !r.withdrawn.IsZero() {
+					withdrawn = r.withdrawn.UnixNano()
+					cntWithdrawn++
+				} else {
+					cntAdvisory++
+				}
+				idAny := any(r.id)
+				advArgs = append(advArgs, idAny, r.modified.UnixNano(), withdrawn,
+					classAny[r.class], severityAny[r.severity], r.summary, alAny)
+				if len(advArgs) == multiInsertRows*7 {
+					if err := flushAdv(); err != nil {
+						return fmt.Errorf("record %s: %w", r.id, err)
+					}
+				}
+				for _, a := range r.affected {
+					affArgs = append(affArgs, a.pkg, idAny, a.versionsJSON)
+					if len(affArgs) == multiInsertRows*3 {
+						if err := flushAff(); err != nil {
+							return fmt.Errorf("record %s: %w", r.id, err)
+						}
+					}
+				}
+			}
+			if err := flushAdv(); err != nil {
+				return err
+			}
+			if err := flushAff(); err != nil {
+				return err
+			}
+			_, err := tx.Exec(bumpGenPending, ecoAny)
+			return err
+		}
+
+		var (
+			stUpsertAdv    *sql.Stmt
+			stInsertAff    *sql.Stmt
+			stUpsertDef    *sql.Stmt
+			stInsertDefPkg *sql.Stmt
+			stCopyDefPkgs  *sql.Stmt
+			stStoredNewest *sql.Stmt
+			stDelAff       *sql.Stmt
+			stDelDef       *sql.Stmt
+			stDelDefPkgs   *sql.Stmt
+		)
+		prep := func(dst **sql.Stmt, q string) (*sql.Stmt, error) {
+			if *dst != nil {
+				return *dst, nil
+			}
+			st, err := tx.Prepare(q)
+			if err != nil {
+				return nil, err
+			}
+			*dst = st
+			return st, nil
+		}
+		execLazy := func(dst **sql.Stmt, q string, args ...any) error {
+			st, err := prep(dst, q)
+			if err != nil {
+				return err
+			}
+			_, err = st.Exec(args...)
+			return err
+		}
+
+		for i := range batch {
+			r := batch[i]
+			if r.modified.After(start) {
+				r.modified = start
+			}
+			if !r.modified.IsZero() {
+				st, err := prep(&stStoredNewest, storedNewest)
+				if err != nil {
+					return err
+				}
+				var stored int64
+				if err := st.QueryRow(ecoAny, r.id).Scan(&stored); err != nil {
+					return fmt.Errorf("record %s: %w", r.id, err)
+				}
+				if stored > r.modified.UnixNano() && stored <= start.UnixNano() {
+					cntOlder++
+					continue
+				}
+			}
+			var err error
+			switch {
+			case r.defect != "":
+				if err = execLazy(&stUpsertDef, upsertDefective, ecoAny, r.id, unixNano(r.modified), r.defect); err == nil {
+					err = execLazy(&stCopyDefPkgs, copyDefectPkgs, ecoAny, r.id)
+				}
+				for _, a := range r.affected {
+					if err != nil {
+						break
+					}
+					err = execLazy(&stInsertDefPkg, insertDefectPkg, ecoAny, a.pkg, r.id)
+				}
+				cntDefective++
+			default:
+				var alAny any = emptyAliasesAny
+				if r.aliasesJSON != "" && r.aliasesJSON != "[]" {
+					alAny = r.aliasesJSON
+				}
+				var withdrawn any
+				if !r.withdrawn.IsZero() {
+					withdrawn = r.withdrawn.UnixNano()
+				}
+				idAny := any(r.id)
+				if err = execLazy(&stUpsertAdv, upsertAdvisory, ecoAny, idAny, r.modified.UnixNano(), withdrawn,
+					classAny[r.class], severityAny[r.severity], r.summary, alAny); err == nil {
+					err = execLazy(&stDelAff, deleteAffected, ecoAny, idAny)
+				}
+				if err == nil {
+					err = execLazy(&stDelDef, deleteDefective, ecoAny, idAny)
+				}
+				if err == nil {
+					err = execLazy(&stDelDefPkgs, deleteDefectPkgs, ecoAny, idAny)
+				}
+				for _, a := range r.affected {
+					if err != nil {
+						break
+					}
+					err = execLazy(&stInsertAff, insertAffected, ecoAny, a.pkg, idAny, a.versionsJSON)
+				}
+				if r.withdrawn.IsZero() {
+					cntAdvisory++
+				} else {
+					cntWithdrawn++
+				}
+			}
+			if err != nil {
+				return fmt.Errorf("record %s: %w", r.id, err)
+			}
+		}
+		_, err := tx.Exec(bumpGenPending, ecoAny)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	res.Commits++
+	if cntAdvisory > 0 {
+		res.Written["advisory"] += cntAdvisory
+	}
+	if cntWithdrawn > 0 {
+		res.Written["withdrawn"] += cntWithdrawn
+	}
+	if cntDefective > 0 {
+		res.Written["defective"] += cntDefective
+	}
+	if cntOlder > 0 {
+		res.Written["older"] += cntOlder
+	}
+	return nil
 }
 
 func (s *Source) writeBatch(ctx context.Context, batch []record, start time.Time, res *SyncResult, fresh bool) error {

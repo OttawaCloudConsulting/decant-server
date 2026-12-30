@@ -48,7 +48,9 @@ var (
 // error message as "***", which would hide the ID from the developer who needs to quote it.
 func requestID() string {
 	u := uuid.NewV7()
-	return hex.EncodeToString(u[:])
+	var dst [32]byte
+	hex.Encode(dst[:], u[:])
+	return string(dst[:])
 }
 
 // Repo binds a repository to its adapter. Its traffic is served under /<ID>/.
@@ -393,8 +395,14 @@ func send(w http.ResponseWriter, body io.Reader) (int64, error) {
 }
 
 var (
-	headerNosniff = []string{"nosniff"}
-	headerCSP     = []string{"default-src 'none'; sandbox"}
+	headerNosniff       = []string{"nosniff"}
+	headerCSP           = []string{"default-src 'none'; sandbox"}
+	headerAcceptBytes   = []string{"bytes"}
+	headerCachePrivate  = []string{"private, no-cache"}
+	headerVaryAuthAcc   = []string{"Authorization, Accept"}
+	headerVaryAuth      = []string{"Authorization"}
+	headerCTOctetStream = []string{"application/octet-stream"}
+	headerCTTextPlain   = []string{"text/plain; charset=utf-8"}
 )
 
 // browserSafe sets the headers that stop a browser from running anything the gateway serves:

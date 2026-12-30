@@ -5,6 +5,7 @@ package vercmp
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -27,9 +28,20 @@ func (s rubySeg) isZero() bool {
 }
 
 type rubyGemsVersion struct {
-	raw    string
-	segBuf [8]rubySeg
-	segs   []rubySeg
+	raw            string
+	n0, n1, n2, n3 uint64
+	segs           []rubySeg
+	simple         bool
+}
+
+// packKey encodes pure-numeric versions with <= 4 canonical segments all < 65536 into a
+// single order-preserving uint64. A packed version can never compare equal to a non-packed
+// version (which has a segment >= 65536, a non-zero 5th+ segment, a bigint, or letters).
+func (v *rubyGemsVersion) packKey() (uint64, bool) {
+	if v.simple && (v.n0|v.n1|v.n2|v.n3) < 65536 {
+		return (v.n0 << 48) | (v.n1 << 32) | (v.n2 << 16) | v.n3, true
+	}
+	return 0, false
 }
 
 // RubyGemsVersion is a parsed RubyGems version that can be stored by value.
@@ -133,7 +145,83 @@ func validRubyGemsSyntax(s string) (hasDash, hasAlpha bool, ok bool) {
 }
 
 // parseRubyGemsInto parses s into dst matching Ruby's Gem::Version#canonical_segments.
+// Pure-numeric versions with at most 4 non-zero canonical segments (each <= 19 significant
+// digits) take a single-pass, zero-allocation fast path.
 func parseRubyGemsInto(s string, dst *rubyGemsVersion) bool {
+	n := len(s)
+	if n == 0 || !isDigit(s[0]) {
+		return false
+	}
+
+	// Fast path: pure numeric [0-9]+(\.[0-9]+)* with <= 4 non-zero segments and <= 19 digits each.
+	var n0, n1, n2, n3 uint64
+	segIdx := 0
+	i := 0
+	for {
+		// Skip leading zeros in this numeric segment.
+		for i < n && s[i] == '0' {
+			i++
+		}
+		var val uint64
+		digits := 0
+		for i < n && isDigit(s[i]) {
+			digits++
+			if digits > 19 {
+				return parseRubyGemsGeneral(s, dst)
+			}
+			val = val*10 + uint64(s[i]-'0')
+			i++
+		}
+		if i < n {
+			c := s[i]
+			if c != '.' {
+				if isASCIIAlpha(c) || c == '-' {
+					return parseRubyGemsGeneral(s, dst)
+				}
+				return false
+			}
+		}
+		switch segIdx {
+		case 0:
+			n0 = val
+		case 1:
+			n1 = val
+		case 2:
+			n2 = val
+		case 3:
+			n3 = val
+		default:
+			if val != 0 {
+				return parseRubyGemsGeneral(s, dst)
+			}
+		}
+		segIdx++
+		if i == n {
+			*dst = rubyGemsVersion{
+				raw:    s,
+				n0:     n0,
+				n1:     n1,
+				n2:     n2,
+				n3:     n3,
+				simple: true,
+			}
+			return true
+		}
+		// Advance past '.'.
+		i++
+		if i == n {
+			return false
+		}
+		if !isDigit(s[i]) {
+			if isASCIIAlpha(s[i]) {
+				return parseRubyGemsGeneral(s, dst)
+			}
+			return false
+		}
+	}
+}
+
+func parseRubyGemsGeneral(s string, dst *rubyGemsVersion) bool {
 	hasDash, hasAlpha, ok := validRubyGemsSyntax(s)
 	if !ok {
 		return false
@@ -186,6 +274,8 @@ func parseRubyGemsInto(s string, dst *rubyGemsVersion) bool {
 	// Step 2: Ruby's canonical_version.sub!(/(?<=\.|\A)[0.]+(?=[a-zA-Z])/, "") if prerelease?
 	// Remove the first run of '0'/'.' that begins at start or after '.' and is immediately
 	// followed by an ASCII letter.
+	delStart := len(work)
+	delLen := 0
 	if hasAlpha {
 		for i := 0; i < len(work); i++ {
 			if i > 0 && work[i-1] != '.' {
@@ -199,6 +289,8 @@ func parseRubyGemsInto(s string, dst *rubyGemsVersion) bool {
 				j++
 			}
 			if j < len(work) && isASCIIAlpha(work[j]) {
+				delStart = i
+				delLen = j - i
 				work = append(work[:i], work[j:]...)
 				break
 			}
@@ -206,8 +298,7 @@ func parseRubyGemsInto(s string, dst *rubyGemsVersion) bool {
 	}
 
 	// Step 3: Ruby's partition_segments: scan(/\d+|[a-z]+/i).
-	dst.raw = s
-	segs := dst.segBuf[:0]
+	segs := make([]rubySeg, 0, 6)
 	for i := 0; i < len(work); {
 		c := work[i]
 		if c == '.' {
@@ -219,7 +310,7 @@ func parseRubyGemsInto(s string, dst *rubyGemsVersion) bool {
 			for j < len(work) && isDigit(work[j]) {
 				j++
 			}
-			segs = append(segs, parseRubyNumSeg(work[i:j]))
+			segs = append(segs, parseRubyNumSeg(work[i:j], s, hasDash, i, delStart, delLen))
 			i = j
 			continue
 		}
@@ -227,14 +318,26 @@ func parseRubyGemsInto(s string, dst *rubyGemsVersion) bool {
 		for j < len(work) && isASCIIAlpha(work[j]) {
 			j++
 		}
-		segs = append(segs, rubySeg{isStr: true, str: string(work[i:j])})
+		var str string
+		if !hasDash {
+			if i < delStart {
+				str = s[i:j]
+			} else {
+				str = s[i+delLen : j+delLen]
+			}
+		} else if j-i == 3 && work[i] == 'p' && work[i+1] == 'r' && work[i+2] == 'e' {
+			str = "pre"
+		} else {
+			str = string(work[i:j])
+		}
+		segs = append(segs, rubySeg{isStr: true, str: str})
 		i = j
 	}
-	dst.segs = segs
+	*dst = rubyGemsVersion{raw: s, segs: segs}
 	return true
 }
 
-func parseRubyNumSeg(digits []byte) rubySeg {
+func parseRubyNumSeg(digits []byte, orig string, hasDash bool, workOff, delStart, delLen int) rubySeg {
 	i := 0
 	for i < len(digits) && digits[i] == '0' {
 		i++
@@ -250,6 +353,13 @@ func parseRubyNumSeg(digits []byte) rubySeg {
 			n = n*10 + uint64(c-'0')
 		}
 		return rubySeg{num: n}
+	}
+	if !hasDash {
+		start := workOff + i
+		if start >= delStart {
+			start += delLen
+		}
+		return rubySeg{big: orig[start : start+len(digits)]}
 	}
 	return rubySeg{big: string(digits)}
 }
@@ -279,6 +389,43 @@ func compareRubySeg(a, b rubySeg) int {
 
 // compareRubyGems implements Ruby's Gem::Version#<=> on canonical_segments.
 func compareRubyGems(v, w *rubyGemsVersion) int {
+	if !v.simple || !w.simple {
+		return compareRubyGemsSlow(v, w)
+	}
+	if v.n0 != w.n0 {
+		if v.n0 < w.n0 {
+			return -1
+		}
+		return 1
+	}
+	if v.n1 != w.n1 {
+		if v.n1 < w.n1 {
+			return -1
+		}
+		return 1
+	}
+	if v.n2 != w.n2 {
+		if v.n2 < w.n2 {
+			return -1
+		}
+		return 1
+	}
+	if v.n3 != w.n3 {
+		if v.n3 < w.n3 {
+			return -1
+		}
+		return 1
+	}
+	return 0
+}
+
+func compareRubyGemsSlow(v, w *rubyGemsVersion) int {
+	if v.simple {
+		return compareRubySimpleToGeneral(v, w)
+	}
+	if w.simple {
+		return -compareRubySimpleToGeneral(w, v)
+	}
 	a, b := v.segs, w.segs
 	limit := min(len(a), len(b))
 	for i := range limit {
@@ -306,4 +453,299 @@ func compareRubyGems(v, w *rubyGemsVersion) int {
 		}
 	}
 	return 0
+}
+
+func compareRubySimpleToGeneral(v, w *rubyGemsVersion) int {
+	b := w.segs
+	for i := range b {
+		var vn uint64
+		switch i {
+		case 0:
+			vn = v.n0
+		case 1:
+			vn = v.n1
+		case 2:
+			vn = v.n2
+		case 3:
+			vn = v.n3
+		}
+		bs := b[i]
+		if bs.isStr {
+			return 1
+		}
+		if bs.big != "" {
+			return -1
+		}
+		if vn != bs.num {
+			if vn < bs.num {
+				return -1
+			}
+			return 1
+		}
+	}
+	switch len(b) {
+	case 0:
+		if v.n0|v.n1|v.n2|v.n3 != 0 {
+			return 1
+		}
+	case 1:
+		if v.n1|v.n2|v.n3 != 0 {
+			return 1
+		}
+	case 2:
+		if v.n2|v.n3 != 0 {
+			return 1
+		}
+	case 3:
+		if v.n3 != 0 {
+			return 1
+		}
+	}
+	return 0
+}
+
+type rubyMaskKey struct {
+	packed uint64
+	v      *rubyGemsVersion // nil when packed holds the canonical 4x16-bit key
+}
+
+type rubyMaskVal struct {
+	at    uint64
+	after uint64
+}
+
+// rubyMaskTable is an elementary-interval sweep-line index for RubyGems MatcherSets with
+// <= 64 sets and no broken bounds. It reduces matching against arbitrary combinations of
+// exact versions and overlapping/left-open/bounded ranges to a single O(log K) binary search
+// over deduplicated boundary points, avoiding linear span scans when long-lived spans
+// (e.g. introduced: 0) defeat prefixMax pruning.
+type rubyMaskTable struct {
+	beforeFirst uint64
+	keys        []rubyMaskKey
+	vals        []rubyMaskVal
+}
+
+const (
+	rubySweepEnter uint8 = iota
+	rubySweepLeaveBefore
+	rubySweepLeaveAfter
+)
+
+type rubySweepEvent struct {
+	pos    uint32
+	setIdx uint8
+	kind   uint8
+}
+
+func buildRubyMaskTable(ms *MatcherSet) *rubyMaskTable {
+	pts := make([]*rubyGemsVersion, 0, len(ms.leftOpen)+len(ms.rightOpen)+2*len(ms.spans)+min(len(ms.exact), 64))
+	var prevExact *rubyGemsVersion
+	for _, item := range ms.exact {
+		v := item.v.(*rubyGemsVersion)
+		if prevExact == nil || compareRubyGems(prevExact, v) != 0 {
+			pts = append(pts, v)
+			prevExact = v
+		}
+	}
+	for _, s := range ms.leftOpen {
+		pts = append(pts, s.hi.v.(*rubyGemsVersion))
+	}
+	for _, s := range ms.rightOpen {
+		pts = append(pts, s.lo.v.(*rubyGemsVersion))
+	}
+	for _, s := range ms.spans {
+		pts = append(pts, s.lo.v.(*rubyGemsVersion), s.hi.v.(*rubyGemsVersion))
+	}
+	if len(pts) == 0 {
+		return &rubyMaskTable{beforeFirst: ms.unboundedMask}
+	}
+
+	slices.SortFunc(pts, compareRubyGems)
+	uniq := pts[:0]
+	for _, v := range pts {
+		if len(uniq) == 0 || compareRubyGems(uniq[len(uniq)-1], v) != 0 {
+			uniq = append(uniq, v)
+		}
+	}
+	kCount := len(uniq)
+	keys := make([]rubyMaskKey, kCount)
+	vals := make([]rubyMaskVal, kCount)
+	for i, v := range uniq {
+		if p, ok := v.packKey(); ok {
+			keys[i] = rubyMaskKey{packed: p}
+		} else {
+			keys[i] = rubyMaskKey{v: v}
+		}
+	}
+
+	findIdx := func(target *rubyGemsVersion) int {
+		lo, hi := 0, kCount
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareRubyGems(uniq[mid], target)
+			if c < 0 {
+				lo = mid + 1
+			} else if c > 0 {
+				hi = mid
+			} else {
+				return mid
+			}
+		}
+		return lo
+	}
+
+	exactAt := make([]uint64, kCount)
+	u := 0
+	for _, item := range ms.exact {
+		v := item.v.(*rubyGemsVersion)
+		for compareRubyGems(uniq[u], v) < 0 {
+			u++
+		}
+		exactAt[u] |= uint64(1) << item.setIdx
+	}
+
+	events := make([]rubySweepEvent, 0, len(ms.leftOpen)+len(ms.rightOpen)+2*len(ms.spans))
+	var active [64]int32
+	var curMask uint64
+
+	for _, s := range ms.leftOpen {
+		g := s.setIdx
+		if active[g] == 0 {
+			curMask |= uint64(1) << g
+		}
+		active[g]++
+		hiIdx := findIdx(s.hi.v.(*rubyGemsVersion))
+		kind := rubySweepLeaveBefore
+		if s.closed {
+			kind = rubySweepLeaveAfter
+		}
+		events = append(events, rubySweepEvent{pos: uint32(hiIdx), setIdx: uint8(g), kind: kind})
+	}
+	for _, s := range ms.rightOpen {
+		loIdx := findIdx(s.lo.v.(*rubyGemsVersion))
+		events = append(events, rubySweepEvent{pos: uint32(loIdx), setIdx: uint8(s.setIdx), kind: rubySweepEnter})
+	}
+	for _, s := range ms.spans {
+		loIdx := findIdx(s.lo.v.(*rubyGemsVersion))
+		hiIdx := findIdx(s.hi.v.(*rubyGemsVersion))
+		if loIdx > hiIdx || (loIdx == hiIdx && !s.closed) {
+			continue
+		}
+		events = append(events, rubySweepEvent{pos: uint32(loIdx), setIdx: uint8(s.setIdx), kind: rubySweepEnter})
+		kind := rubySweepLeaveBefore
+		if s.closed {
+			kind = rubySweepLeaveAfter
+		}
+		events = append(events, rubySweepEvent{pos: uint32(hiIdx), setIdx: uint8(s.setIdx), kind: kind})
+	}
+
+	slices.SortFunc(events, func(a, b rubySweepEvent) int {
+		if a.pos != b.pos {
+			return cmp.Compare(a.pos, b.pos)
+		}
+		return cmp.Compare(a.kind, b.kind)
+	})
+
+	beforeFirst := curMask | ms.unboundedMask
+	ei := 0
+	for j := range kCount {
+		for ei < len(events) && int(events[ei].pos) == j && events[ei].kind < rubySweepLeaveAfter {
+			ev := events[ei]
+			if ev.kind == rubySweepEnter {
+				if active[ev.setIdx] == 0 {
+					curMask |= uint64(1) << ev.setIdx
+				}
+				active[ev.setIdx]++
+			} else {
+				active[ev.setIdx]--
+				if active[ev.setIdx] == 0 {
+					curMask &^= uint64(1) << ev.setIdx
+				}
+			}
+			ei++
+		}
+		vals[j].at = curMask | exactAt[j] | ms.unboundedMask
+		for ei < len(events) && int(events[ei].pos) == j {
+			ev := events[ei]
+			active[ev.setIdx]--
+			if active[ev.setIdx] == 0 {
+				curMask &^= uint64(1) << ev.setIdx
+			}
+			ei++
+		}
+		vals[j].after = curMask | ms.unboundedMask
+	}
+
+	return &rubyMaskTable{
+		beforeFirst: beforeFirst,
+		keys:        keys,
+		vals:        vals,
+	}
+}
+
+func (t *rubyMaskTable) matchMask(rv *rubyGemsVersion, exactErrMask uint64) (inMask, openMask uint64) {
+	keys := t.keys
+	if len(keys) == 0 {
+		inMask = t.beforeFirst
+		return inMask, exactErrMask &^ inMask
+	}
+	lo, hi := 0, len(keys)
+	if p, ok := rv.packKey(); ok {
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			k := keys[mid]
+			if k.v == nil {
+				if p < k.packed {
+					hi = mid
+				} else if p > k.packed {
+					lo = mid + 1
+				} else {
+					inMask = t.vals[mid].at
+					return inMask, exactErrMask &^ inMask
+				}
+			} else {
+				c := compareRubyGems(rv, k.v)
+				if c < 0 {
+					hi = mid
+				} else if c > 0 {
+					lo = mid + 1
+				} else {
+					inMask = t.vals[mid].at
+					return inMask, exactErrMask &^ inMask
+				}
+			}
+		}
+	} else {
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			k := keys[mid]
+			var c int
+			if k.v == nil {
+				tmp := rubyGemsVersion{
+					n0:     k.packed >> 48,
+					n1:     (k.packed >> 32) & 0xffff,
+					n2:     (k.packed >> 16) & 0xffff,
+					n3:     k.packed & 0xffff,
+					simple: true,
+				}
+				c = compareRubyGems(rv, &tmp)
+			} else {
+				c = compareRubyGems(rv, k.v)
+			}
+			if c < 0 {
+				hi = mid
+			} else if c > 0 {
+				lo = mid + 1
+			} else {
+				inMask = t.vals[mid].at
+				return inMask, exactErrMask &^ inMask
+			}
+		}
+	}
+	if lo == 0 {
+		inMask = t.beforeFirst
+	} else {
+		inMask = t.vals[lo-1].after
+	}
+	return inMask, exactErrMask &^ inMask
 }

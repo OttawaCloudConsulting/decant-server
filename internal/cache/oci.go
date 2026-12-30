@@ -34,12 +34,17 @@ func (c *Cache) PinManifest(ctx context.Context, repo core.RepoID, ref core.Upst
 	if err != nil {
 		return err
 	}
-	return c.db.Write(ctx, func(tx store.Tx) error {
+	key := refKey(ref)
+	err = c.db.Write(ctx, func(tx store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO cache_metadata (repo, ref, gen, blob, size, etag, modified, header, checked_at)
 			VALUES (?, ?, 1, ?, ?, '', '', '{}', ?)
-			ON CONFLICT (repo, ref) DO NOTHING`, repo, refKey(ref), d.String(), size, time.Now().UnixNano())
+			ON CONFLICT (repo, ref) DO NOTHING`, repo, key, d.String(), size, time.Now().UnixNano())
 		return err
 	})
+	if err == nil {
+		c.metaRows.invalidateKey(c.db, repo, key)
+	}
+	return err
 }
 
 // ImageBlob fills by digest so images in one repository share the verified bytes.

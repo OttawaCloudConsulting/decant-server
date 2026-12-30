@@ -132,6 +132,12 @@ func (Adapter) Parse(in core.Inbound) (adapter.Request, error) {
 // PassThroughHeaders configures streamed delivery for /versions, /names, and legacy index files.
 func (Adapter) PassThroughHeaders(req adapter.Request, upstreamHeader map[string][]string) (map[string][]string, bool) {
 	if vs := headerValues(upstreamHeader, "Content-Type"); len(vs) > 0 && vs[0] != "" {
+		switch vs[0] {
+		case "text/plain; charset=utf-8":
+			return headerTextPlainUTF8, true
+		case "application/octet-stream":
+			return headerOctetStream, true
+		}
 		return map[string][]string{"Content-Type": {vs[0]}}, true
 	}
 	switch req.Variant {
@@ -224,36 +230,67 @@ func ParseGemFilename(file string) (gem, version, platform string, ok bool) {
 	if !hasExt || stem == "" || !validSafeFileChars(stem) {
 		return "", "", "", false
 	}
-	parts := strings.Split(stem, "-")
-	if len(parts) < 2 {
+
+	var dashBuf [16]int
+	dashes := dashBuf[:0]
+	for i := range len(stem) {
+		if stem[i] == '-' {
+			dashes = append(dashes, i)
+		}
+	}
+	if len(dashes) == 0 {
 		return "", "", "", false
+	}
+	numParts := len(dashes) + 1
+	part := func(idx int) string {
+		lo := 0
+		if idx > 0 {
+			lo = dashes[idx-1] + 1
+		}
+		hi := len(stem)
+		if idx < len(dashes) {
+			hi = dashes[idx]
+		}
+		return stem[lo:hi]
 	}
 
 	// Check longest known platform suffix first (3, 2, then 1 hyphen-separated parts).
-	for platLen := min(3, len(parts)-2); platLen >= 1; platLen-- {
-		verIdx := len(parts) - platLen - 1
+	for platLen := min(3, numParts-2); platLen >= 1; platLen-- {
+		verIdx := numParts - platLen - 1
 		if verIdx < 1 {
 			continue
 		}
-		if !isGemFileVersion(parts[verIdx]) {
+		ver := part(verIdx)
+		if !isGemFileVersion(ver) {
 			continue
 		}
-		if !isKnownPlatform(parts[verIdx+1:]) {
+		var platOK bool
+		switch platLen {
+		case 1:
+			platOK = isSingleTokenPlatform(part(verIdx + 1))
+		case 2:
+			p0, p1 := part(verIdx+1), part(verIdx+2)
+			platOK = (isKnownCPU(p0) && isKnownOS(p1)) || isOSWithExtra(p0, p1)
+		case 3:
+			platOK = isKnownCPU(part(verIdx+1)) && isOSWithExtra(part(verIdx+2), part(verIdx+3))
+		}
+		if !platOK {
 			continue
 		}
-		g := strings.Join(parts[:verIdx], "-")
+		g := stem[:dashes[verIdx-1]]
 		if !validGemName(g) {
 			continue
 		}
-		return g, parts[verIdx], strings.Join(parts[verIdx+1:], "-"), true
+		return g, ver, stem[dashes[verIdx]+1:], true
 	}
 
 	// Fallback: part after the last '-' is the version.
-	last := parts[len(parts)-1]
+	lastDash := dashes[len(dashes)-1]
+	last := stem[lastDash+1:]
 	if !isGemFileVersion(last) {
 		return "", "", "", false
 	}
-	g := strings.Join(parts[:len(parts)-1], "-")
+	g := stem[:lastDash]
 	if !validGemName(g) {
 		return "", "", "", false
 	}
@@ -348,22 +385,6 @@ func isAllAlnumLower(s string) bool {
 		}
 	}
 	return true
-}
-
-func isKnownPlatform(parts []string) bool {
-	switch len(parts) {
-	case 1:
-		return isSingleTokenPlatform(parts[0])
-	case 2:
-		if isKnownCPU(parts[0]) && isKnownOS(parts[1]) {
-			return true
-		}
-		// OS + version/libc without CPU (e.g. mswin32-60, java-11, darwin-20, linux-gnu).
-		return isOSWithExtra(parts[0], parts[1])
-	case 3:
-		return isKnownCPU(parts[0]) && isOSWithExtra(parts[1], parts[2])
-	}
-	return false
 }
 
 func isSingleTokenPlatform(p string) bool {

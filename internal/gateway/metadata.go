@@ -83,6 +83,10 @@ func (g *gateway) metadata(w http.ResponseWriter, r *http.Request, c *call) {
 	writeMetadataTag(w, r, resp, tag)
 }
 
+type unchangedDigester interface {
+	UnchangedDigest(body []byte) ([32]byte, bool)
+}
+
 func (g *gateway) renderMetadata(entry *indexCacheEntry, idx adapter.Index, versions []core.VersionRef, baseURL *url.URL, baseStr string, pd core.PackageDecisions) (core.Response, string, error) {
 	if entry != nil {
 		if resp, tag, ok := entry.lookupRendered(baseStr, pd.Decisions); ok {
@@ -110,7 +114,15 @@ func (g *gateway) renderMetadata(entry *indexCacheEntry, idx adapter.Index, vers
 	if err != nil {
 		return core.Response{}, "", err
 	}
-	tag := etag(resp.Body)
+	var tag string
+	if ud, ok := idx.(unchangedDigester); ok {
+		if sum, ok := ud.UnchangedDigest(resp.Body); ok {
+			tag = etagFromDigest(sum)
+		}
+	}
+	if tag == "" {
+		tag = etag(resp.Body)
+	}
 	if entry != nil {
 		g.indexes.storeRendered(entry, baseStr, pd.Decisions, resp, tag)
 	}
@@ -529,12 +541,29 @@ func writeMetadata(w http.ResponseWriter, r *http.Request, resp core.Response) {
 
 func writeMetadataTag(w http.ResponseWriter, r *http.Request, resp core.Response, tag string) {
 	h := w.Header()
-	for k, vs := range resp.Header {
-		h[http.CanonicalHeaderKey(k)] = slices.Clone(vs)
+	if len(resp.Header) == 1 {
+		if vs, ok := resp.Header["Content-Type"]; ok && len(vs) == 1 {
+			switch vs[0] {
+			case "text/plain; charset=utf-8":
+				h["Content-Type"] = headerCTTextPlain
+			case "application/octet-stream":
+				h["Content-Type"] = headerCTOctetStream
+			default:
+				h["Content-Type"] = slices.Clone(vs)
+			}
+		} else {
+			for k, vs := range resp.Header {
+				h[http.CanonicalHeaderKey(k)] = slices.Clone(vs)
+			}
+		}
+	} else {
+		for k, vs := range resp.Header {
+			h[http.CanonicalHeaderKey(k)] = slices.Clone(vs)
+		}
 	}
 	h.Set("ETag", tag)
-	h.Set("Cache-Control", "private, no-cache")
-	h.Set("Vary", "Authorization, Accept")
+	h["Cache-Control"] = headerCachePrivate
+	h["Vary"] = headerVaryAuthAcc
 	if matches(r.Header.Values("If-None-Match"), tag) {
 		h.Del("Content-Type")
 		w.WriteHeader(http.StatusNotModified)

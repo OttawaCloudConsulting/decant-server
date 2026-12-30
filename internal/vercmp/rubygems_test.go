@@ -204,3 +204,84 @@ func TestRubyGemsRangeMatchingAndMatcherSet(t *testing.T) {
 		}
 	}
 }
+
+func TestRubyGemsMaskTableSweepLineEdgeCases(t *testing.T) {
+	c := rubyGemsFor(t)
+	// <= 64 sets with no broken ranges triggers rubyMaskTable.
+	matchers := []*Matcher{
+		nil, // 0: unbounded
+		NewMatcher(c, core.VersionSet{All: true}), // 1: All
+		NewMatcher(c, core.VersionSet{Exact: []string{"1.0", "1.0.0.0", "1.2.3.rc1", "70000.0.0", "1.2.3.4.5", "1.99999999999999999999", "not-a-ver"}}),            // 2: exact + equivalent + non-packed + exactErr
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Fixed: "1.0.0"}}}),                                                                              // 3: leftOpen open
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{LastAffected: "1.0.0"}}}),                                                                       // 4: leftOpen closed
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Introduced: "2.0.0"}}}),                                                                         // 5: rightOpen
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Introduced: "1.0.0", Fixed: "2.0.0"}, {Introduced: "2.0.0", Fixed: "3.0.0"}}}),                  // 6: adjacent spans in same set
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Introduced: "1.0.0", Fixed: "3.0.0"}, {Introduced: "2.0.0", LastAffected: "4.0.0"}}}),           // 7: overlapping spans in same set
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Introduced: "2.0.0", Fixed: "2.0.0"}}}),                                                         // 8: empty point span (open)
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Introduced: "2.0.0", LastAffected: "2.0.0"}}}),                                                  // 9: closed point span
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Introduced: "3.0.0", Fixed: "2.0.0"}}}),                                                         // 10: inverted empty span
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Introduced: "0", Fixed: "8.0.5.2"}}}),                                                           // 11: long-lived introduced=0 span
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Introduced: "1.2.0.a", Fixed: "1.2.0"}, {Introduced: "70000.0.0", LastAffected: "70000.1.0"}}}), // 12: prerelease & >65535 spans
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Introduced: "1.2.3.4.5", Fixed: "1.2.3.5"}}, Exact: []string{"1.0.0"}}),                         // 13: 5-seg span + shared exact
+		NewMatcher(c, core.VersionSet{Ranges: []core.VersionRange{{Introduced: "1.99999999999999999999", Fixed: "2.0.0"}}}),                                        // 14: bigint span
+	}
+	ms := NewMatcherSet(c, matchers)
+	if !ms.SupportsMask() || ms.rubyTable == nil {
+		t.Fatalf("expected SupportsMask=true and rubyTable!=nil, got SupportsMask=%v rubyTable=%v", ms.SupportsMask(), ms.rubyTable)
+	}
+
+	queries := []string{
+		"0", "0.0.0.a", "0.0.1", "0.9.9", "1.0.0.a", "1.0", "1.0.0", "1.0.0.0", "1.0.1",
+		"1.2.0.a", "1.2.0.b", "1.2.0", "1.2.3.rc1", "1.2.3.4", "1.2.3.4.5", "1.2.3.4.6", "1.2.3.5",
+		"1.99999999999999999998", "1.99999999999999999999", "1.99999999999999999999.1",
+		"2.0.0.a", "2.0", "2.0.0", "2.5.0", "3.0.0.a", "3.0.0", "3.5.0", "4.0.0", "4.0.0.1",
+		"8.0.5.1", "8.0.5.2", "9.0.0", "65535.65535.65535.65535",
+		"69999.9.9", "70000.0.0.a", "70000.0.0", "70000.0.5", "70000.1.0", "70000.1.1",
+	}
+
+	gotOut := make([]uint8, len(matchers))
+	wantOut := make([]uint8, len(matchers))
+	for _, q := range queries {
+		inMask, openMask, ok := ms.MatchStringMask(q)
+		if !ok {
+			t.Fatalf("MatchStringMask(%q) failed to parse", q)
+		}
+		if !ms.MatchString(q, gotOut) {
+			t.Fatalf("MatchString(%q) failed to parse", q)
+		}
+		pv, err := c.Parse(q)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", q, err)
+		}
+		ms.Match(pv, wantOut)
+		for g, m := range matchers {
+			var want uint8
+			if m == nil {
+				want = SetIn
+			} else {
+				in, err := m.Contains(pv)
+				switch {
+				case in:
+					want = SetIn
+				case err != nil:
+					want = SetOpen
+				default:
+					want = SetOut
+				}
+			}
+			var gotMask uint8
+			bit := uint64(1) << g
+			switch {
+			case inMask&bit != 0:
+				gotMask = SetIn
+			case openMask&bit != 0:
+				gotMask = SetOpen
+			default:
+				gotMask = SetOut
+			}
+			if gotMask != want || gotOut[g] != want || wantOut[g] != want {
+				t.Errorf("%q set %d: mask=%d str=%d match=%d want=%d", q, g, gotMask, gotOut[g], wantOut[g], want)
+			}
+		}
+	}
+}

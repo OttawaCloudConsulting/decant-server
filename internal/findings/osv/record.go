@@ -62,15 +62,839 @@ type osvPackage struct {
 	Name      string `json:"name"`
 }
 
+type encodedAffected struct {
+	pkg          string
+	versionsJSON string
+}
+
+type loadRecord struct {
+	id          string
+	modified    time.Time
+	withdrawn   time.Time
+	class       core.FindingClass
+	severity    core.Severity
+	summary     string
+	aliasesJSON string
+	affected    []encodedAffected
+	defect      string
+}
+
+type encodedAffWork struct {
+	pkg        string
+	verItems   []byte
+	rangeItems []byte
+}
+
 type recordParser struct {
-	br  bytes.Reader
-	dec *jsontext.Decoder
+	br         bytes.Reader
+	dec        *jsontext.Decoder
+	aliasBuf   []byte
+	pkgNameBuf []byte
+	verBuf     []byte
+	rangeBuf   []byte
+	evBuf      []byte
+	outBuf     []byte
+	scratch    []byte
+	affWork    []encodedAffWork
 }
 
 func newRecordParser() *recordParser {
 	p := &recordParser{}
 	p.dec = jsontext.NewDecoder(&p.br, jsontext.AllowDuplicateNames(true))
 	return p
+}
+
+func (p *recordParser) trimScratch() {
+	if cap(p.aliasBuf) > maxScratchBuf {
+		p.aliasBuf = nil
+	}
+	if cap(p.pkgNameBuf) > maxScratchBuf {
+		p.pkgNameBuf = nil
+	}
+	if cap(p.verBuf) > maxScratchBuf {
+		p.verBuf = nil
+	}
+	if cap(p.rangeBuf) > maxScratchBuf {
+		p.rangeBuf = nil
+	}
+	if cap(p.evBuf) > maxScratchBuf {
+		p.evBuf = nil
+	}
+	if cap(p.outBuf) > maxScratchBuf {
+		p.outBuf = nil
+	}
+	if cap(p.scratch) > maxScratchBuf {
+		p.scratch = nil
+	}
+	if cap(p.affWork) > 64 {
+		p.affWork = nil
+	}
+}
+
+// parseEncoded parses OSV JSON directly into pre-encoded JSON strings for bulk loading,
+// avoiding intermediate []string / []VersionRange allocations for versions, ranges, and aliases.
+// Any multi-entry same-package merge, escaping edge case, or schema defect falls back to
+// parse + encodeRecord so output is byte-identical.
+func (p *recordParser) parseEncoded(b []byte, id, dir string) loadRecord {
+	if lr, ok := p.parseEncodedStream(b, id, dir); ok {
+		return lr
+	}
+	return p.encodeRecord(p.parse(b, id, dir))
+}
+
+func (p *recordParser) encodeRecord(r record) loadRecord {
+	lr := loadRecord{
+		id:        r.id,
+		modified:  r.modified,
+		withdrawn: r.withdrawn,
+		class:     r.class,
+		severity:  r.severity,
+		summary:   r.summary,
+		defect:    r.defect,
+	}
+	if r.defect != "" {
+		if len(r.affected) > 0 {
+			lr.affected = make([]encodedAffected, len(r.affected))
+			for i, a := range r.affected {
+				lr.affected[i] = encodedAffected{pkg: a.pkg}
+			}
+		}
+		return lr
+	}
+	if len(r.aliases) == 0 {
+		lr.aliasesJSON = "[]"
+	} else {
+		p.scratch, _ = appendEncodedAliases(p.scratch, r.aliases)
+		lr.aliasesJSON = string(p.scratch)
+	}
+	if len(r.affected) > 0 {
+		lr.affected = make([]encodedAffected, len(r.affected))
+		for i, a := range r.affected {
+			p.scratch, _ = appendEncodedSet(p.scratch, a.set)
+			lr.affected[i] = encodedAffected{pkg: a.pkg, versionsJSON: string(p.scratch)}
+		}
+	}
+	return lr
+}
+
+// isSafeRawJSONString reports whether raw is a JSON string token whose inner bytes need no
+// unescaping or re-escaping by appendJSONString (ASCII printable without \, ", <, >, &).
+func isSafeRawJSONString(raw []byte) bool {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return false
+	}
+	for _, c := range raw[1 : len(raw)-1] {
+		if c < 0x20 || c >= 0x7f || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *recordParser) parseEncodedStream(b []byte, id, dir string) (loadRecord, bool) {
+	p.br.Reset(b)
+	p.dec.Reset(&p.br, jsontext.AllowDuplicateNames(true))
+	dec := p.dec
+
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return loadRecord{}, false
+	}
+
+	eco := ecosystem(dir)
+	var (
+		idMatched    bool
+		hasID        bool
+		modified     time.Time
+		hasModified  bool
+		withdrawn    time.Time
+		hasWithdrawn bool
+		summary      string
+		aliasesJSON  = "[]"
+		sev          = core.SeverityUnrated
+		affs         []encodedAffected
+	)
+
+	for dec.PeekKind() != '}' {
+		rawKey, err := dec.ReadValue()
+		if err != nil || len(rawKey) < 2 || rawKey[0] != '"' {
+			return loadRecord{}, false
+		}
+		switch string(rawKey) {
+		case `"id"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return loadRecord{}, false
+				}
+				hasID = true
+				idMatched = id == ""
+				continue
+			}
+			rawVal, err := dec.ReadValue()
+			if err != nil || len(rawVal) < 2 || rawVal[0] != '"' || bytes.IndexByte(rawVal, '\\') >= 0 {
+				return loadRecord{}, false
+			}
+			hasID = true
+			idMatched = string(rawVal[1:len(rawVal)-1]) == id
+		case `"modified"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return loadRecord{}, false
+				}
+				hasModified = false
+				continue
+			}
+			rawVal, err := dec.ReadValue()
+			if err != nil || len(rawVal) < 2 || rawVal[0] != '"' || bytes.IndexByte(rawVal, '\\') >= 0 {
+				return loadRecord{}, false
+			}
+			t, err := time.Parse(time.RFC3339Nano, string(rawVal[1:len(rawVal)-1]))
+			if err != nil {
+				return loadRecord{}, false
+			}
+			modified = t
+			hasModified = true
+		case `"withdrawn"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return loadRecord{}, false
+				}
+				hasWithdrawn = false
+				withdrawn = time.Time{}
+				continue
+			}
+			rawVal, err := dec.ReadValue()
+			if err != nil || len(rawVal) < 2 || rawVal[0] != '"' || bytes.IndexByte(rawVal, '\\') >= 0 {
+				return loadRecord{}, false
+			}
+			inner := rawVal[1 : len(rawVal)-1]
+			if len(inner) == 0 {
+				hasWithdrawn = false
+				withdrawn = time.Time{}
+				continue
+			}
+			t, err := time.Parse(time.RFC3339Nano, string(inner))
+			if err != nil {
+				return loadRecord{}, false
+			}
+			withdrawn = t
+			hasWithdrawn = true
+		case `"summary"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return loadRecord{}, false
+				}
+				summary = ""
+				continue
+			}
+			if dec.PeekKind() != '"' {
+				return loadRecord{}, false
+			}
+			t, err := dec.ReadToken()
+			if err != nil {
+				return loadRecord{}, false
+			}
+			summary = t.String()
+		case `"aliases"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return loadRecord{}, false
+				}
+				aliasesJSON = "[]"
+				continue
+			}
+			if dec.PeekKind() != '[' {
+				return loadRecord{}, false
+			}
+			if _, err := dec.ReadToken(); err != nil {
+				return loadRecord{}, false
+			}
+			p.aliasBuf = append(p.aliasBuf[:0], '[')
+			alCount := 0
+			for dec.PeekKind() != ']' {
+				if alCount > 0 {
+					p.aliasBuf = append(p.aliasBuf, ',')
+				}
+				if dec.PeekKind() == 'n' {
+					if err := dec.SkipValue(); err != nil {
+						return loadRecord{}, false
+					}
+					p.aliasBuf = append(p.aliasBuf, '"', '"')
+					alCount++
+					continue
+				}
+				if dec.PeekKind() != '"' {
+					return loadRecord{}, false
+				}
+				rv, err := dec.ReadValue()
+				if err != nil || !isSafeRawJSONString(rv) {
+					return loadRecord{}, false
+				}
+				p.aliasBuf = append(p.aliasBuf, rv...)
+				alCount++
+			}
+			if _, err := dec.ReadToken(); err != nil {
+				return loadRecord{}, false
+			}
+			if alCount == 0 {
+				aliasesJSON = "[]"
+			} else {
+				p.aliasBuf = append(p.aliasBuf, ']')
+				aliasesJSON = string(p.aliasBuf)
+			}
+		case `"database_specific"`:
+			if dec.PeekKind() != '{' {
+				if err := dec.SkipValue(); err != nil {
+					return loadRecord{}, false
+				}
+				sev = core.SeverityUnrated
+				continue
+			}
+			s, ok := parseDatabaseSpecificSeverity(dec)
+			if !ok {
+				return loadRecord{}, false
+			}
+			sev = s
+		case `"affected"`:
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return loadRecord{}, false
+				}
+				affs = nil
+				continue
+			}
+			if dec.PeekKind() != '[' {
+				return loadRecord{}, false
+			}
+			parsedAffs, ok := p.parseEncodedAffectedArray(dec, dir, eco)
+			if !ok {
+				return loadRecord{}, false
+			}
+			affs = parsedAffs
+		default:
+			if isCaseFoldedTopKey(rawKey) {
+				return loadRecord{}, false
+			}
+			if err := dec.SkipValue(); err != nil {
+				return loadRecord{}, false
+			}
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return loadRecord{}, false
+	}
+	if _, err := dec.ReadToken(); err != io.EOF {
+		return loadRecord{}, false
+	}
+	if !hasModified || !hasID || !idMatched {
+		return loadRecord{}, false
+	}
+
+	lr := loadRecord{
+		id:          id,
+		modified:    modified,
+		summary:     summary,
+		aliasesJSON: aliasesJSON,
+		class:       core.Vulnerability,
+		severity:    sev,
+	}
+	if strings.HasPrefix(id, "MAL-") {
+		lr.class = core.Malware
+	}
+	if hasWithdrawn {
+		lr.withdrawn = withdrawn
+		return lr, true
+	}
+	if len(affs) > 1 {
+		slices.SortFunc(affs, func(a, b encodedAffected) int { return cmp.Compare(a.pkg, b.pkg) })
+	}
+	lr.affected = affs
+	return lr, true
+}
+
+func (p *recordParser) parseEncodedAffectedArray(dec *jsontext.Decoder, dir string, eco core.Ecosystem) ([]encodedAffected, bool) {
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, false
+	}
+	p.affWork = p.affWork[:0]
+	var singleOut []encodedAffected
+	for dec.PeekKind() != ']' {
+		if dec.PeekKind() == 'n' {
+			if err := dec.SkipValue(); err != nil {
+				return nil, false
+			}
+			continue
+		}
+		if dec.PeekKind() != '{' {
+			return nil, false
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, false
+		}
+		var (
+			pkgSeen     bool
+			ecoMatch    bool
+			hasVersions bool
+			hasRanges   bool
+		)
+		p.pkgNameBuf = p.pkgNameBuf[:0]
+		p.verBuf = p.verBuf[:0]
+		p.rangeBuf = p.rangeBuf[:0]
+
+		for dec.PeekKind() != '}' {
+			rawKey, err := dec.ReadValue()
+			if err != nil || len(rawKey) < 2 || rawKey[0] != '"' {
+				return nil, false
+			}
+			switch string(rawKey) {
+			case `"package"`:
+				if dec.PeekKind() == 'n' {
+					if err := dec.SkipValue(); err != nil {
+						return nil, false
+					}
+					continue
+				}
+				if dec.PeekKind() != '{' {
+					return nil, false
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return nil, false
+				}
+				ecoMatch = false
+				p.pkgNameBuf = p.pkgNameBuf[:0]
+				for dec.PeekKind() != '}' {
+					pk, err := dec.ReadValue()
+					if err != nil || len(pk) < 2 || pk[0] != '"' {
+						return nil, false
+					}
+					switch string(pk) {
+					case `"ecosystem"`:
+						if dec.PeekKind() == 'n' {
+							if err := dec.SkipValue(); err != nil {
+								return nil, false
+							}
+							ecoMatch = false
+							continue
+						}
+						rv, err := dec.ReadValue()
+						if err != nil || len(rv) < 2 || rv[0] != '"' || bytes.IndexByte(rv, '\\') >= 0 {
+							return nil, false
+						}
+						ecoMatch = inEcosystemBytes(rv[1:len(rv)-1], dir)
+					case `"name"`:
+						if dec.PeekKind() == 'n' {
+							if err := dec.SkipValue(); err != nil {
+								return nil, false
+							}
+							p.pkgNameBuf = p.pkgNameBuf[:0]
+							continue
+						}
+						if dec.PeekKind() != '"' {
+							return nil, false
+						}
+						rv, err := dec.ReadValue()
+						if err != nil || len(rv) < 2 || rv[0] != '"' || bytes.IndexByte(rv, '\\') >= 0 {
+							return nil, false
+						}
+						p.pkgNameBuf = append(p.pkgNameBuf[:0], rv[1:len(rv)-1]...)
+					default:
+						if isCaseFoldedPackageKey(pk) {
+							return nil, false
+						}
+						if err := dec.SkipValue(); err != nil {
+							return nil, false
+						}
+					}
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return nil, false
+				}
+				pkgSeen = true
+			case `"versions"`:
+				if (pkgSeen && !ecoMatch) || dec.PeekKind() == 'n' {
+					if err := dec.SkipValue(); err != nil {
+						return nil, false
+					}
+					if !pkgSeen || ecoMatch {
+						p.verBuf = p.verBuf[:0]
+						hasVersions = false
+					}
+					continue
+				}
+				if dec.PeekKind() != '[' {
+					return nil, false
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return nil, false
+				}
+				p.verBuf = p.verBuf[:0]
+				vCount := 0
+				for dec.PeekKind() != ']' {
+					if vCount > 0 {
+						p.verBuf = append(p.verBuf, ',')
+					}
+					if dec.PeekKind() == 'n' {
+						if err := dec.SkipValue(); err != nil {
+							return nil, false
+						}
+						p.verBuf = append(p.verBuf, '"', '"')
+						vCount++
+						continue
+					}
+					if dec.PeekKind() != '"' {
+						return nil, false
+					}
+					rv, err := dec.ReadValue()
+					if err != nil || !isSafeRawJSONString(rv) {
+						return nil, false
+					}
+					p.verBuf = append(p.verBuf, rv...)
+					vCount++
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return nil, false
+				}
+				hasVersions = vCount > 0
+			case `"ranges"`:
+				if (pkgSeen && !ecoMatch) || dec.PeekKind() == 'n' {
+					if err := dec.SkipValue(); err != nil {
+						return nil, false
+					}
+					if !pkgSeen || ecoMatch {
+						p.rangeBuf = p.rangeBuf[:0]
+						hasRanges = false
+					}
+					continue
+				}
+				if dec.PeekKind() != '[' {
+					return nil, false
+				}
+				ok := p.parseEncodedRangesArray(dec, eco)
+				if !ok {
+					return nil, false
+				}
+				hasRanges = len(p.rangeBuf) > 0
+			default:
+				if isCaseFoldedAffectedKey(rawKey) {
+					return nil, false
+				}
+				if err := dec.SkipValue(); err != nil {
+					return nil, false
+				}
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, false
+		}
+		if !ecoMatch {
+			continue
+		}
+		if len(p.pkgNameBuf) == 0 {
+			return nil, false
+		}
+		if !hasVersions && !hasRanges {
+			continue
+		}
+		name := eco.NormalizeName(string(p.pkgNameBuf))
+		// Fast path: single affected entry in the whole array (common case) needs no copy into affWork.
+		if len(p.affWork) == 0 && dec.PeekKind() == ']' {
+			p.outBuf = p.appendEncodedSetRaw(p.outBuf[:0], p.verBuf, p.rangeBuf)
+			singleOut = []encodedAffected{{pkg: name, versionsJSON: string(p.outBuf)}}
+			break
+		}
+		merged := false
+		for i := range p.affWork {
+			if p.affWork[i].pkg == name {
+				w := &p.affWork[i]
+				if len(p.verBuf) > 0 {
+					if len(w.verItems) > 0 {
+						w.verItems = append(w.verItems, ',')
+					}
+					w.verItems = append(w.verItems, p.verBuf...)
+				}
+				if len(p.rangeBuf) > 0 {
+					if len(w.rangeItems) > 0 {
+						w.rangeItems = append(w.rangeItems, ',')
+					}
+					w.rangeItems = append(w.rangeItems, p.rangeBuf...)
+				}
+				merged = true
+				break
+			}
+		}
+		if !merged {
+			var vi, ri []byte
+			if len(p.verBuf) > 0 {
+				vi = make([]byte, len(p.verBuf))
+				copy(vi, p.verBuf)
+			}
+			if len(p.rangeBuf) > 0 {
+				ri = make([]byte, len(p.rangeBuf))
+				copy(ri, p.rangeBuf)
+			}
+			p.affWork = append(p.affWork, encodedAffWork{pkg: name, verItems: vi, rangeItems: ri})
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, false
+	}
+	if singleOut != nil {
+		return singleOut, true
+	}
+	if len(p.affWork) == 0 {
+		return nil, true
+	}
+	out := make([]encodedAffected, len(p.affWork))
+	for i := range p.affWork {
+		w := &p.affWork[i]
+		p.outBuf = p.appendEncodedSetRaw(p.outBuf[:0], w.verItems, w.rangeItems)
+		out[i] = encodedAffected{pkg: w.pkg, versionsJSON: string(p.outBuf)}
+	}
+	clear(p.affWork)
+	p.affWork = p.affWork[:0]
+	return out, true
+}
+
+func (p *recordParser) appendEncodedSetRaw(dst, verItems, rangeItems []byte) []byte {
+	dst = append(dst, '{')
+	if len(verItems) > 0 {
+		dst = append(dst, `"versions":[`...)
+		dst = append(dst, verItems...)
+		dst = append(dst, ']')
+		if len(rangeItems) > 0 {
+			dst = append(dst, ',')
+		}
+	}
+	if len(rangeItems) > 0 {
+		dst = append(dst, `"ranges":[`...)
+		dst = append(dst, rangeItems...)
+		dst = append(dst, ']')
+	}
+	dst = append(dst, '}')
+	return dst
+}
+
+func (p *recordParser) parseEncodedRangesArray(dec *jsontext.Decoder, eco core.Ecosystem) bool {
+	if _, err := dec.ReadToken(); err != nil {
+		return false
+	}
+	p.rangeBuf = p.rangeBuf[:0]
+	rangeCount := 0
+	for dec.PeekKind() != ']' {
+		if dec.PeekKind() == 'n' {
+			return false
+		}
+		if dec.PeekKind() != '{' {
+			return false
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return false
+		}
+		const (
+			rtUnset = 0
+			rtValid = 1
+			rtGit   = 2
+		)
+		rangeType := rtUnset
+		eventsParsed := false
+		p.evBuf = p.evBuf[:0]
+		for dec.PeekKind() != '}' {
+			rk, err := dec.ReadValue()
+			if err != nil || len(rk) < 2 || rk[0] != '"' {
+				return false
+			}
+			switch string(rk) {
+			case `"type"`:
+				rv, err := dec.ReadValue()
+				if err != nil || len(rv) < 2 || rv[0] != '"' || bytes.IndexByte(rv, '\\') >= 0 {
+					return false
+				}
+				switch string(rv) {
+				case `"SEMVER"`, `"ECOSYSTEM"`:
+					rangeType = rtValid
+				case `"GIT"`:
+					rangeType = rtGit
+				default:
+					return false
+				}
+			case `"events"`:
+				if rangeType == rtGit {
+					if err := dec.SkipValue(); err != nil {
+						return false
+					}
+					continue
+				}
+				if dec.PeekKind() != '[' {
+					return false
+				}
+				if !p.parseEncodedEventsArray(dec, eco) {
+					return false
+				}
+				eventsParsed = true
+			default:
+				if isCaseFoldedRangeKey(rk) {
+					return false
+				}
+				if err := dec.SkipValue(); err != nil {
+					return false
+				}
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return false
+		}
+		switch rangeType {
+		case rtGit:
+			continue
+		case rtValid:
+			if !eventsParsed {
+				return false
+			}
+			if len(p.evBuf) > 0 {
+				if rangeCount > 0 {
+					p.rangeBuf = append(p.rangeBuf, ',')
+				}
+				p.rangeBuf = append(p.rangeBuf, p.evBuf...)
+				rangeCount++
+			}
+		default:
+			return false
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return false
+	}
+	return true
+}
+
+func (p *recordParser) parseEncodedEventsArray(dec *jsontext.Decoder, eco core.Ecosystem) bool {
+	if _, err := dec.ReadToken(); err != nil {
+		return false
+	}
+	p.evBuf = p.evBuf[:0]
+	hasOpen := false
+	openHasIntro := false
+	emitted := 0
+	count := 0
+	for dec.PeekKind() != ']' {
+		count++
+		if dec.PeekKind() != '{' {
+			return false
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return false
+		}
+		keys := 0
+		var evKind uint8
+		const (
+			evIntro = 1
+			evFixed = 2
+			evLast  = 3
+		)
+		var valBuf [128]byte
+		var valRaw []byte
+		isNull := false
+		for dec.PeekKind() != '}' {
+			keys++
+			if keys > 1 {
+				return false
+			}
+			ek, err := dec.ReadValue()
+			if err != nil || len(ek) < 2 || ek[0] != '"' {
+				return false
+			}
+			switch string(ek) {
+			case `"introduced"`:
+				evKind = evIntro
+			case `"fixed"`:
+				evKind = evFixed
+			case `"last_affected"`:
+				evKind = evLast
+			default:
+				return false
+			}
+			if dec.PeekKind() == 'n' {
+				if err := dec.SkipValue(); err != nil {
+					return false
+				}
+				isNull = true
+			} else if dec.PeekKind() == '"' {
+				rv, err := dec.ReadValue()
+				if err != nil || !isSafeRawJSONString(rv) {
+					return false
+				}
+				if len(rv) <= len(valBuf) {
+					valRaw = valBuf[:len(rv)]
+					copy(valRaw, rv)
+				} else {
+					valRaw = append([]byte(nil), rv...)
+				}
+			} else {
+				return false
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return false
+		}
+		if keys != 1 {
+			return false
+		}
+		switch {
+		case evKind == evIntro && !hasOpen:
+			if emitted > 0 {
+				p.evBuf = append(p.evBuf, ',')
+			}
+			p.evBuf = append(p.evBuf, '{')
+			hasOpen = true
+			openHasIntro = false
+			if !isNull && len(valRaw) > 2 && !(len(valRaw) == 3 && valRaw[1] == '0') {
+				p.evBuf = append(p.evBuf, `"introduced":`...)
+				if eco == core.Go {
+					padded := padGoBound(string(valRaw[1 : len(valRaw)-1]))
+					p.evBuf = append(p.evBuf, '"')
+					p.evBuf = append(p.evBuf, padded...)
+					p.evBuf = append(p.evBuf, '"')
+				} else {
+					p.evBuf = append(p.evBuf, valRaw...)
+				}
+				openHasIntro = true
+			}
+		case (evKind == evFixed || evKind == evLast) && hasOpen:
+			if !isNull && len(valRaw) > 2 {
+				if openHasIntro {
+					p.evBuf = append(p.evBuf, ',')
+				}
+				if evKind == evFixed {
+					p.evBuf = append(p.evBuf, `"fixed":`...)
+				} else {
+					p.evBuf = append(p.evBuf, `"last_affected":`...)
+				}
+				if eco == core.Go {
+					padded := padGoBound(string(valRaw[1 : len(valRaw)-1]))
+					p.evBuf = append(p.evBuf, '"')
+					p.evBuf = append(p.evBuf, padded...)
+					p.evBuf = append(p.evBuf, '"')
+				} else {
+					p.evBuf = append(p.evBuf, valRaw...)
+				}
+			}
+			p.evBuf = append(p.evBuf, '}')
+			hasOpen = false
+			emitted++
+		default:
+			return false
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return false
+	}
+	if count == 0 {
+		return false
+	}
+	if hasOpen {
+		p.evBuf = append(p.evBuf, '}')
+	}
+	return true
 }
 
 // parseRecord converts the OSV JSON b, served as the record named id, for the OSV ecosystem

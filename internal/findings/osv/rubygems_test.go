@@ -158,6 +158,11 @@ func TestRubyGemsParseRecordStreamMatchesFallback(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("mismatch on real RubyGems OSV record %s:\n got  %+v\n want %+v", id, got, want)
 			}
+			gotEnc := p.parseEncoded(b, id, "RubyGems")
+			wantEnc := p.encodeRecord(want)
+			if !reflect.DeepEqual(gotEnc, wantEnc) {
+				t.Fatalf("parseEncoded mismatch on real RubyGems OSV record %s:\n got  %+v\n want %+v", id, gotEnc, wantEnc)
+			}
 			checked++
 		}
 		t.Logf("verified exact parse equivalence across %d real RubyGems OSV records", checked)

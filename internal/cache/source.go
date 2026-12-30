@@ -290,6 +290,17 @@ func (c *Cache) metadata(ctx context.Context, repo core.RepoID, key string) (met
 }
 
 func (c *Cache) metadataWithBody(ctx context.Context, repo core.RepoID, key string) (metadataRow, []byte, bool, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return metadataRow{}, nil, false, false, err
+	}
+	if m, ok := c.metaRows.get(c.db, repo, key); ok {
+		if m.size <= metaBlobCacheMaxEntry {
+			body, hasBody := c.metaBlobs.get(m.blob)
+			return m, body, hasBody, true, nil
+		}
+		return m, nil, false, true, nil
+	}
+	epBefore := c.db.Epoch(metaRowEpochKey)
 	var m metadataRow
 	var found bool
 	var digest string
@@ -314,9 +325,15 @@ func (c *Cache) metadataWithBody(ctx context.Context, repo core.RepoID, key stri
 	if m.blob, err = blob.ParseDigest(digest); err != nil {
 		return metadataRow{}, nil, false, false, err
 	}
-	body, cachedHeader, hasBody := c.metaBlobs.getWithHeader(m.blob, m.headerJSON)
+	var body []byte
+	var cachedHeader map[string][]string
+	var hasBody bool
+	if m.size <= metaBlobCacheMaxEntry {
+		body, cachedHeader, hasBody = c.metaBlobs.getWithHeader(m.blob, m.headerJSON)
+	}
 	if cachedHeader != nil {
 		m.header = cachedHeader
+		c.metaRows.putFromRead(c.db, epBefore, repo, key, m)
 		return m, body, hasBody, true, nil
 	}
 	if err := json.Unmarshal([]byte(m.headerJSON), &m.header); err != nil {
@@ -325,6 +342,7 @@ func (c *Cache) metadataWithBody(ctx context.Context, repo core.RepoID, key stri
 	if hasBody {
 		c.metaBlobs.setHeader(m.blob, m.headerJSON, m.header)
 	}
+	c.metaRows.putFromRead(c.db, epBefore, repo, key, m)
 	return m, body, hasBody, true, nil
 }
 
@@ -349,11 +367,17 @@ func (c *Cache) load(ctx context.Context, m metadataRow, limit int64) (adapter.R
 }
 
 func (c *Cache) revalidated(ctx context.Context, repo core.RepoID, key, etag string) error {
-	return c.db.Write(ctx, func(tx store.Tx) error {
+	catalogEpochBefore := c.catalogEpoch.Load()
+	now := time.Now()
+	err := c.db.Write(ctx, func(tx store.Tx) error {
 		_, err := tx.Exec(`UPDATE cache_metadata SET checked_at = ?, etag = iif(? = '', etag, ?)
-			WHERE repo = ? AND ref = ?`, time.Now().UnixNano(), etag, etag, repo, key)
+			WHERE repo = ? AND ref = ?`, now.UnixNano(), etag, etag, repo, key)
 		return err
 	})
+	if err == nil {
+		c.metaRows.updateRevalidated(c.db, catalogEpochBefore, &c.catalogEpoch, repo, key, etag, now)
+	}
+	return err
 }
 
 // save keeps a 200 response as the document's new copy. The generation goes up only when the
@@ -386,30 +410,37 @@ func (c *Cache) save(ctx context.Context, repo core.RepoID, key string, resp *ht
 		return adapter.RawDocument{}, err
 	}
 	headerStr := string(header)
+	catalogEpochBefore := c.catalogEpoch.Load()
+	checked := time.Now()
+	etag := resp.Header.Get("ETag")
+	modified := resp.Header.Get("Last-Modified")
 	var gen uint64
+	digestStr := d.String()
 	err = c.db.Write(ctx, func(tx store.Tx) error {
-		var old string
-		err := tx.QueryRow(`SELECT gen, blob FROM cache_metadata WHERE repo = ? AND ref = ?`, repo, key).Scan(&gen, &old)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			gen = 1
-		case err != nil:
-			return err
-		case old != d.String():
-			gen++
-		}
-		_, err = tx.Exec(`INSERT INTO cache_metadata (repo, ref, gen, blob, size, etag, modified, header, checked_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (repo, ref) DO UPDATE SET gen = excluded.gen, blob = excluded.blob, size = excluded.size,
-				etag = excluded.etag, modified = excluded.modified, header = excluded.header, checked_at = excluded.checked_at`,
-			repo, key, gen, d.String(), n, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"), headerStr, time.Now().UnixNano())
-		return err
+		return tx.QueryRow(`INSERT INTO cache_metadata (repo, ref, gen, blob, size, etag, modified, header, checked_at)
+			VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (repo, ref) DO UPDATE SET
+				gen = iif(cache_metadata.blob = excluded.blob, cache_metadata.gen, cache_metadata.gen + 1),
+				blob = excluded.blob, size = excluded.size,
+				etag = excluded.etag, modified = excluded.modified, header = excluded.header, checked_at = excluded.checked_at
+			RETURNING gen`,
+			repo, key, digestStr, n, etag, modified, headerStr, checked.UnixNano()).Scan(&gen)
 	})
 	if err != nil {
 		return adapter.RawDocument{}, err
 	}
 	b := body.Bytes()
 	c.metaBlobs.put(d, b, headerStr, resp.Header)
+	c.metaRows.putFromWrite(c.db, catalogEpochBefore, &c.catalogEpoch, repo, key, metadataRow{
+		gen:        gen,
+		blob:       d,
+		size:       n,
+		etag:       etag,
+		modified:   modified,
+		headerJSON: headerStr,
+		header:     resp.Header,
+		checked:    checked,
+	})
 	return adapter.RawDocument{Header: resp.Header, Body: b, Gen: gen, Digest: [32]byte(d)}, nil
 }
 
@@ -477,8 +508,10 @@ func (c *Cache) OpenMetadataRange(ctx context.Context, doc MetadataStream, offse
 	if length == 0 {
 		return io.NopCloser(bytes.NewReader(nil)), nil
 	}
-	if body, ok := c.metaBlobs.get(doc.blob); ok && int64(len(body)) >= offset+length {
-		return io.NopCloser(bytes.NewReader(body[offset : offset+length])), nil
+	if doc.Size <= metaBlobCacheMaxEntry {
+		if body, ok := c.metaBlobs.get(doc.blob); ok && int64(len(body)) >= offset+length {
+			return io.NopCloser(bytes.NewReader(body[offset : offset+length])), nil
+		}
 	}
 	if rr, ok := c.blobs.(blob.RangeReader); ok {
 		if offset+length == doc.Size {
@@ -523,6 +556,12 @@ func metadataStreamFromRow(m metadataRow) MetadataStream {
 }
 
 func (c *Cache) metadataHeaderOnly(ctx context.Context, repo core.RepoID, key string) (metadataRow, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return metadataRow{}, false, err
+	}
+	if m, ok := c.metaRows.get(c.db, repo, key); ok {
+		return m, true, nil
+	}
 	m, _, _, found, err := c.metadataWithBody(ctx, repo, key)
 	return m, found, err
 }
@@ -592,29 +631,147 @@ func (c *Cache) saveStream(ctx context.Context, repo core.RepoID, key string, re
 		return MetadataStream{}, err
 	}
 	headerStr := string(header)
+	catalogEpochBefore := c.catalogEpoch.Load()
+	checked := time.Now()
+	etag := resp.Header.Get("ETag")
+	modified := resp.Header.Get("Last-Modified")
 	var gen uint64
+	digestStr := d.String()
 	err = c.db.Write(ctx, func(tx store.Tx) error {
-		var old string
-		err := tx.QueryRow(`SELECT gen, blob FROM cache_metadata WHERE repo = ? AND ref = ?`, repo, key).Scan(&gen, &old)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			gen = 1
-		case err != nil:
-			return err
-		case old != d.String():
-			gen++
-		}
-		_, err = tx.Exec(`INSERT INTO cache_metadata (repo, ref, gen, blob, size, etag, modified, header, checked_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (repo, ref) DO UPDATE SET gen = excluded.gen, blob = excluded.blob, size = excluded.size,
-				etag = excluded.etag, modified = excluded.modified, header = excluded.header, checked_at = excluded.checked_at`,
-			repo, key, gen, d.String(), n, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"), headerStr, time.Now().UnixNano())
-		return err
+		return tx.QueryRow(`INSERT INTO cache_metadata (repo, ref, gen, blob, size, etag, modified, header, checked_at)
+			VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (repo, ref) DO UPDATE SET
+				gen = iif(cache_metadata.blob = excluded.blob, cache_metadata.gen, cache_metadata.gen + 1),
+				blob = excluded.blob, size = excluded.size,
+				etag = excluded.etag, modified = excluded.modified, header = excluded.header, checked_at = excluded.checked_at
+			RETURNING gen`,
+			repo, key, digestStr, n, etag, modified, headerStr, checked.UnixNano()).Scan(&gen)
 	})
 	if err != nil {
 		return MetadataStream{}, err
 	}
+	c.metaRows.putFromWrite(c.db, catalogEpochBefore, &c.catalogEpoch, repo, key, metadataRow{
+		gen:        gen,
+		blob:       d,
+		size:       n,
+		etag:       etag,
+		modified:   modified,
+		headerJSON: headerStr,
+		header:     resp.Header,
+		checked:    checked,
+	})
 	return MetadataStream{Header: resp.Header, Size: n, Gen: gen, Digest: [32]byte(d), blob: d}, nil
+}
+
+const (
+	metaRowEpochKey        = "cache_metadata"
+	maxMetaRowCacheEntries = 4096
+)
+
+type metaRowKey struct {
+	repo core.RepoID
+	key  string
+}
+
+type metaRowCache struct {
+	mu    sync.RWMutex
+	epoch uint64
+	items map[metaRowKey]metadataRow
+}
+
+func (mc *metaRowCache) get(db *store.DB, repo core.RepoID, key string) (metadataRow, bool) {
+	if db.Closed() {
+		return metadataRow{}, false
+	}
+	ep := db.Epoch(metaRowEpochKey)
+	mc.mu.RLock()
+	if mc.epoch == ep {
+		m, ok := mc.items[metaRowKey{repo: repo, key: key}]
+		mc.mu.RUnlock()
+		return m, ok
+	}
+	mc.mu.RUnlock()
+	return metadataRow{}, false
+}
+
+func (mc *metaRowCache) putFromRead(db *store.DB, epBefore uint64, repo core.RepoID, key string, m metadataRow) {
+	if db.Closed() || db.Epoch(metaRowEpochKey) != epBefore {
+		return
+	}
+	mc.mu.Lock()
+	if db.Epoch(metaRowEpochKey) == epBefore {
+		if mc.items == nil || mc.epoch != epBefore {
+			mc.items = make(map[metaRowKey]metadataRow, 64)
+			mc.epoch = epBefore
+		} else if len(mc.items) >= maxMetaRowCacheEntries {
+			clear(mc.items)
+		}
+		mc.items[metaRowKey{repo: repo, key: key}] = m
+	}
+	mc.mu.Unlock()
+}
+
+func (mc *metaRowCache) putFromWrite(db *store.DB, catalogEpochBefore uint64, catalogEpoch *atomic.Uint64, repo core.RepoID, key string, m metadataRow) {
+	mc.mu.Lock()
+	newEp := db.BumpEpoch(metaRowEpochKey)
+	if catalogEpoch.Load() != catalogEpochBefore {
+		clear(mc.items)
+		mc.epoch = newEp
+		mc.mu.Unlock()
+		return
+	}
+	if mc.items == nil || mc.epoch+1 != newEp {
+		mc.items = make(map[metaRowKey]metadataRow, 64)
+	} else if len(mc.items) >= maxMetaRowCacheEntries {
+		clear(mc.items)
+	}
+	mc.epoch = newEp
+	k := metaRowKey{repo: repo, key: key}
+	if cur, exists := mc.items[k]; !exists || m.gen > cur.gen || (m.gen == cur.gen && !m.checked.Before(cur.checked)) {
+		mc.items[k] = m
+	}
+	mc.mu.Unlock()
+}
+
+func (mc *metaRowCache) updateRevalidated(db *store.DB, catalogEpochBefore uint64, catalogEpoch *atomic.Uint64, repo core.RepoID, key, etag string, checked time.Time) {
+	mc.mu.Lock()
+	newEp := db.BumpEpoch(metaRowEpochKey)
+	if catalogEpoch.Load() != catalogEpochBefore || mc.items == nil || mc.epoch+1 != newEp {
+		clear(mc.items)
+		mc.epoch = newEp
+		mc.mu.Unlock()
+		return
+	}
+	mc.epoch = newEp
+	k := metaRowKey{repo: repo, key: key}
+	if cur, exists := mc.items[k]; exists {
+		cur.checked = checked
+		if etag != "" {
+			cur.etag = etag
+		}
+		mc.items[k] = cur
+	}
+	mc.mu.Unlock()
+}
+
+func (mc *metaRowCache) invalidateKey(db *store.DB, repo core.RepoID, key string) {
+	mc.mu.Lock()
+	newEp := db.BumpEpoch(metaRowEpochKey)
+	if mc.items != nil && mc.epoch+1 == newEp {
+		delete(mc.items, metaRowKey{repo: repo, key: key})
+	} else {
+		clear(mc.items)
+	}
+	mc.epoch = newEp
+	mc.mu.Unlock()
+}
+
+func (mc *metaRowCache) invalidate(db *store.DB) {
+	mc.mu.Lock()
+	newEp := db.BumpEpoch(metaRowEpochKey)
+	clear(mc.items)
+	mc.epoch = newEp
+	mc.mu.Unlock()
 }
 
 const (

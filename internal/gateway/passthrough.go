@@ -8,10 +8,36 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter"
 	"github.com/OttawaCloudConsulting/decant-server/internal/cache"
 )
+
+type streamDigestHeaders struct {
+	digest  [32]byte
+	etag    string
+	etagHdr []string
+	reprHdr []string
+}
+
+var lastStreamDigest atomic.Pointer[streamDigestHeaders]
+
+func streamHeadersForDigest(sum [32]byte) *streamDigestHeaders {
+	if cur := lastStreamDigest.Load(); cur != nil && cur.digest == sum {
+		return cur
+	}
+	tag := etagFromDigest(sum)
+	repr := reprDigestSHA256(sum)
+	dh := &streamDigestHeaders{
+		digest:  sum,
+		etag:    tag,
+		etagHdr: []string{tag},
+		reprHdr: []string{repr},
+	}
+	lastStreamDigest.Store(dh)
+	return dh
+}
 
 // passThrough serves an upstream document after repository access checks and rate limiting,
 // cached through the metadata cache, without version filtering or decision audit events.
@@ -67,14 +93,14 @@ func (g *gateway) passThroughStream(w http.ResponseWriter, r *http.Request, c *c
 		}
 	}
 
-	tag := etagFromDigest(doc.Digest)
-	reprDigest := reprDigestSHA256(doc.Digest)
+	dh := streamHeadersForDigest(doc.Digest)
+	tag := dh.etag
 	h := w.Header()
-	h.Set("ETag", tag)
-	h.Set("Repr-Digest", reprDigest)
-	h.Set("Accept-Ranges", "bytes")
-	h.Set("Cache-Control", "private, no-cache")
-	h.Set("Vary", "Authorization, Accept")
+	h["Etag"] = dh.etagHdr
+	h["Repr-Digest"] = dh.reprHdr
+	h["Accept-Ranges"] = headerAcceptBytes
+	h["Cache-Control"] = headerCachePrivate
+	h["Vary"] = headerVaryAuthAcc
 
 	// RFC 9110 §13.2.2: If-None-Match is evaluated before Range.
 	if matches(r.Header.Values("If-None-Match"), tag) {
@@ -118,7 +144,14 @@ func (g *gateway) passThroughStream(w http.ResponseWriter, r *http.Request, c *c
 				return
 			}
 			defer rc.Close()
-			h.Set("Content-Range", "bytes "+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10)+"/"+strconv.FormatInt(doc.Size, 10))
+			var crBuf [64]byte
+			cr := append(crBuf[:0], "bytes "...)
+			cr = strconv.AppendInt(cr, start, 10)
+			cr = append(cr, '-')
+			cr = strconv.AppendInt(cr, end, 10)
+			cr = append(cr, '/')
+			cr = strconv.AppendInt(cr, doc.Size, 10)
+			h.Set("Content-Range", string(cr))
 			h.Set("Content-Length", strconv.FormatInt(length, 10))
 			w.WriteHeader(http.StatusPartialContent)
 			send(w, rc)
@@ -138,6 +171,19 @@ func (g *gateway) passThroughStream(w http.ResponseWriter, r *http.Request, c *c
 }
 
 func setStreamHeaders(dst http.Header, custom, upstream map[string][]string) {
+	if len(custom) == 1 {
+		if vs, ok := custom["Content-Type"]; ok && len(vs) == 1 && vs[0] != "" {
+			switch vs[0] {
+			case "text/plain; charset=utf-8":
+				dst["Content-Type"] = headerCTTextPlain
+			case "application/octet-stream":
+				dst["Content-Type"] = headerCTOctetStream
+			default:
+				dst["Content-Type"] = slices.Clone(vs)
+			}
+			return
+		}
+	}
 	hasCT := false
 	for k, vs := range custom {
 		ck := http.CanonicalHeaderKey(k)
@@ -151,11 +197,18 @@ func setStreamHeaders(dst http.Header, custom, upstream map[string][]string) {
 		dst[ck] = slices.Clone(vs)
 	}
 	if !hasCT {
-		ct := "application/octet-stream"
 		if vs := upstream["Content-Type"]; len(vs) > 0 && vs[0] != "" {
-			ct = vs[0]
+			switch vs[0] {
+			case "text/plain; charset=utf-8":
+				dst["Content-Type"] = headerCTTextPlain
+			case "application/octet-stream":
+				dst["Content-Type"] = headerCTOctetStream
+			default:
+				dst.Set("Content-Type", vs[0])
+			}
+			return
 		}
-		dst.Set("Content-Type", ct)
+		dst["Content-Type"] = headerCTOctetStream
 	}
 }
 
