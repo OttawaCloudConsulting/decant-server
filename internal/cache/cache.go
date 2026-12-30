@@ -403,10 +403,19 @@ func (c *Cache) getWithAllowedRedirect(ctx context.Context, repo core.RepoID, u 
 	fetchURL := target
 	if mapped, ok := c.origins[repo][matched]; ok {
 		rel := strings.TrimPrefix(basePath, matched)
-		rewritten, err := join(mapped, rel, "the redirect origin "+matched)
-		if err != nil {
+		// Parse as a rooted path so a colon in the first segment (as proxy.golang.org's
+		// GCS object names contain, e.g. "...-github.com:aws:aws-sdk-go-v1.55.8.zip") is
+		// not rejected by url.Parse as a scheme separator.
+		ref, err := url.Parse("/" + rel)
+		if err != nil || rel == "" || strings.HasPrefix(rel, "/") || ref.RawQuery != "" || ref.ForceQuery || strings.Contains(rel, "#") {
 			return resp, u, nil
 		}
+		for seg := range strings.SplitSeq(ref.Path, "/") {
+			if seg == "." || seg == ".." {
+				return resp, u, nil
+			}
+		}
+		rewritten := mapped.JoinPath(strings.TrimPrefix(ref.EscapedPath(), "/"))
 		rewritten.RawQuery = target.RawQuery
 		fetchURL = rewritten
 	}

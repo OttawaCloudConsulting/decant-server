@@ -136,7 +136,7 @@ func TestAllowedRedirectAndQueryRedaction(t *testing.T) {
 			sawAuthHeader.Store(true)
 		}
 		switch r.URL.Path {
-		case "/ok-object.zip":
+		case "/6c63e6375d93395c-github.com:aws:aws-sdk-go-v1.55.8.zip":
 			w.Write([]byte("redirected-zip-payload"))
 		case "/fail-object.zip":
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -149,7 +149,7 @@ func TestAllowedRedirectAndQueryRedaction(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/ok.zip":
-			http.Redirect(w, r, redirectPrefix+"ok-object.zip?"+secretQuery, http.StatusFound)
+			http.Redirect(w, r, redirectPrefix+"6c63e6375d93395c-github.com:aws:aws-sdk-go-v1.55.8.zip?"+secretQuery, http.StatusFound)
 		case "/fail.zip":
 			http.Redirect(w, r, redirectPrefix+"fail-object.zip?"+secretQuery, http.StatusFound)
 		case "/evil-host.zip":
