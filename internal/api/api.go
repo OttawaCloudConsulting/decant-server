@@ -396,7 +396,13 @@ func routes(db *store.DB, ids *identity.Service, pol *policy.Service, cache Cach
 		base := strings.TrimSuffix(ids.PublicURL(), "/")
 		session, err := ids.FinishSignIn(r.Context(), clientAddr(r), r.PathValue("provider"), cb)
 		if err != nil {
-			http.Redirect(w, r, base+"/sign-in?error="+identity.SignInErrorCode(err), http.StatusFound)
+			code := identity.SignInErrorCode(err)
+			// The browser gets only the code, and no event records an internal error, so the log is
+			// the only place that says why.
+			if code == "internal_error" && r.Context().Err() != context.Canceled {
+				slog.Error("api: provider sign-in failed", "provider", r.PathValue("provider"), "err", err)
+			}
+			http.Redirect(w, r, base+"/sign-in?error="+code, http.StatusFound)
 			return
 		}
 		setSession(w, session.Secret)
