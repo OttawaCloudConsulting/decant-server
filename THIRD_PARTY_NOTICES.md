@@ -105,6 +105,7 @@ Each file records its source and the upstream version in its first lines. The ve
 | `internal/vercmp/testdata/nuget-order.json` | Our own version strings. Results from NuGet.Versioning 8.0.0. | Project licence. |
 | `internal/vercmp/testdata/go-order.json` | Our own version strings. Results from `golang.org/x/mod` v0.44.0. | Project licence. |
 | `internal/vercmp/testdata/rubygems-order.json` | Our own version strings. Results from RubyGems 3.6.7 on Ruby 3.3.8. | Project licence. |
+| `internal/vercmp/testdata/cargo-order.json` | Our own version strings. Results from Rust `semver` 1.0.28 (`Version::cmp_precedence`). | Project licence. |
 
 ### Advisory data
 
@@ -122,12 +123,13 @@ The records in the two samples come from these sources, by identifier prefix. `n
 |---|---|---|
 | `GHSA-` | [GitHub Advisory Database](https://github.com/github/advisory-database) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | `GO-` | [Go Vulnerability Database](https://pkg.go.dev/vuln/) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| `RUSTSEC-` | [RustSec Advisory Database](https://github.com/rustsec/advisory-db) | CC0-1.0, or CC-BY-4.0 for advisories imported from GitHub |
 | `PYSEC-` | [PyPI Advisory Database](https://github.com/pypa/advisory-database) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | `MAL-` | [OpenSSF Malicious Packages](https://github.com/ossf/malicious-packages) | Apache-2.0 |
 
 `renovate-ranges.json` and `pypi-ranges.json` in `internal/vercmp/testdata` are not advisory data. They are ranges that we generated over the version numbers a package has published.
 
-The 14 advisory files under `cmd/decant/internal/agentfixture/osv/` are our own synthetic advisories under the project's licence, not copies from the GitHub Advisory Database or OpenSSF Malicious Packages. Thirteen use identifiers starting with `GHSA-fixture-` and one uses `MAL-fixture-malware`, only to match the identifier prefixes those sources use. They are embedded only in tests and in the local test launcher built with the `agentfixture` Go build tag (`cmd/decant/main_agentfixture.go`), not in release binaries or the container image.
+The 15 advisory files under `cmd/decant/internal/agentfixture/osv/` are our own synthetic advisories under the project's licence, not copies from the GitHub Advisory Database or OpenSSF Malicious Packages. Fourteen use identifiers starting with `GHSA-fixture-` and one uses `MAL-fixture-malware`, only to match the identifier prefixes those sources use. They are embedded only in tests and in the local test launcher built with the `agentfixture` Go build tag (`cmd/decant/main_agentfixture.go`), not in release binaries or the container image.
 
 ### Recorded registry responses
 
@@ -141,6 +143,7 @@ The 14 advisory files under `cmd/decant/internal/agentfixture/osv/` are our own 
 | NuGet (`api.nuget.org`) | `AWSSDK.Core`, `Newtonsoft.Json`, `Polly` |
 | Go module mirror (`proxy.golang.org`) | `github.com/Masterminds/goutils`, `github.com/aws/aws-sdk-go`, `github.com/gorilla/websocket`, `gopkg.in/yaml.v3`, `rsc.io/quote` |
 | RubyGems (`rubygems.org`) | `aws-sdk-ec2`, `ffi`, `http-2`, `http-2-next`, `i18n`, `rack-cors`, `rest-client`, `rexml` |
+| crates.io sparse index (`index.crates.io`) | `config.json`, `a`, `aws-sdk-ec2`, `h2`, `Inflector`, `itoa`, `remove_dir_all`, `tar` |
 
 The files are not exactly what the registries served. We changed them in these ways:
 
@@ -149,7 +152,7 @@ The files are not exactly what the registries served. We changed them in these w
 - `scripts/redact-fixtures` replaced each README, description, release note, licence text, and deprecation message longer than 200 characters with a short placeholder.
 - Each `.headers` file keeps only some of the response headers. The headers describe the response as it was served, before these changes.
 
-The Maven Central, Go module mirror, and RubyGems compact index (`/info/`) files are as served (version lists, dependency constraints, SHA-256 checksums, `.info` timestamps/VCS origin metadata, and `go.mod` files only; no source archives or `quick/Marshal.4.8/` files).
+The Maven Central, Go module mirror, RubyGems compact index (`/info/`) and crates.io sparse index files are as served (version lists, dependency constraints, checksums, `.info` timestamps/VCS origin metadata, and `go.mod` files only; no source archives or `quick/Marshal.4.8/` files).
 
 These files are metadata: version lists, checksums, and short descriptions. They are not under decant's licence. Text in them belongs to the project that wrote it, under that project's licence. Most of the files name it. Some do not, or name several: the `docutils` record names BSD, GPL, and public domain. No package content is included.
 

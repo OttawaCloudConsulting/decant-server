@@ -69,17 +69,17 @@ type oracleFlags struct {
 }
 
 func (f *oracleFlags) register(fs *flag.FlagSet) {
-	fs.StringVar(&f.ecosystem, "ecosystem", "npm", "npm, pypi, nuget, maven, go or rubygems")
-	fs.StringVar(&f.script, "oracle", "", "the oracle script; default oracle.js for npm, oracle.py for pypi, the oracle-nuget project for nuget, oracle.java for maven, oracle-go for go, oracle.rb for rubygems")
+	fs.StringVar(&f.ecosystem, "ecosystem", "npm", "npm, pypi, nuget, maven, go, rubygems or cargo")
+	fs.StringVar(&f.script, "oracle", "", "the oracle script; default oracle.js for npm, oracle.py for pypi, the oracle-nuget project for nuget, oracle.java for maven, oracle-go for go, oracle.rb for rubygems, oracle-cargo for cargo")
 	fs.StringVar(&f.python, "python", "", "the Python that runs oracle.py; default $DECANT_PYTHON, then python3")
 }
 
 func (f oracleFlags) eco() (core.Ecosystem, error) {
 	switch e := core.Ecosystem(f.ecosystem); e {
-	case core.NPM, core.PyPI, core.NuGet, core.Maven, core.Go, core.RubyGems:
+	case core.NPM, core.PyPI, core.NuGet, core.Maven, core.Go, core.RubyGems, core.Cargo:
 		return e, nil
 	}
-	return "", fmt.Errorf("-ecosystem %q: want npm, pypi, nuget, maven, go or rubygems", f.ecosystem)
+	return "", fmt.Errorf("-ecosystem %q: want npm, pypi, nuget, maven, go, rubygems or cargo", f.ecosystem)
 }
 
 func (f oracleFlags) oracle() oracle {
@@ -104,6 +104,8 @@ func candidates(eco core.Ecosystem) []candidate {
 		return []candidate{{"vercmp (Go semver)", c}}
 	case core.RubyGems:
 		return []candidate{{"vercmp (RubyGems Gem::Version)", c}}
+	case core.Cargo:
+		return []candidate{{"vercmp (Cargo semver)", c}}
 	}
 	return []candidate{{"vercmp (deps.dev/util/semver)", c}}
 }

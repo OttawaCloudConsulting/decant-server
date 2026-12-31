@@ -7,6 +7,7 @@ package vercmp
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 	"strings"
 
@@ -49,6 +50,8 @@ func For(e core.Ecosystem) (Comparer, bool) {
 		return goComparer{}, true
 	case core.RubyGems:
 		return rubyGemsComparer{}, true
+	case core.Cargo:
+		return cargoComparer{}, true
 	case core.Helm:
 		return helmComparer{}, true
 	}
@@ -59,7 +62,7 @@ func For(e core.Ecosystem) (Comparer, bool) {
 // and interval pruning agree with linear comparison. Maven's order is not transitive.
 func isTransitive(c Comparer) bool {
 	switch c.(type) {
-	case npmComparer, pypiComparer, nugetComparer, goComparer, rubyGemsComparer, helmComparer:
+	case npmComparer, pypiComparer, nugetComparer, goComparer, rubyGemsComparer, cargoComparer, helmComparer:
 		return true
 	}
 	return false
@@ -88,6 +91,10 @@ func fastCmp(a, b Version) (int, error) {
 	case *rubyGemsVersion:
 		if vb, ok := b.(*rubyGemsVersion); ok {
 			return compareRubyGems(va, vb), nil
+		}
+	case *cargoVersion:
+		if vb, ok := b.(*cargoVersion); ok {
+			return compareCargo(va, vb), nil
 		}
 	}
 	return a.Compare(b)
@@ -540,6 +547,30 @@ type exactItem struct {
 	setIdx int
 }
 
+type cargoExactItem struct {
+	v      cargoKey
+	setIdx int
+}
+
+type cargoBoundItem struct {
+	v      cargoKey
+	setIdx int
+	closed bool
+}
+
+type cargoSpanItem struct {
+	lo     cargoKey
+	hi     cargoKey
+	setIdx int
+	closed bool
+}
+
+type cargoUpperItem struct {
+	hi     cargoKey
+	hasHi  bool
+	closed bool
+}
+
 const maxWordMaskTable = 8192
 
 // MatcherSet compiles multiple VersionSets into a single indexed structure so callers that
@@ -550,6 +581,7 @@ type MatcherSet struct {
 	n                int
 	words            int
 	transitive       bool
+	cargoFast        bool
 	unbounded        []int
 	unboundedMask    uint64
 	unboundedWords   []uint64
@@ -566,6 +598,14 @@ type MatcherSet struct {
 	spans            []span // hasLo && hasHi, sorted by lo ascending
 	prefixMax        []upperBound
 	broken           []span
+	cargoExact       []cargoExactItem
+	cargoLeftOpen    []cargoBoundItem
+	cargoRightOpen   []cargoBoundItem
+	cargoSpans       []cargoSpanItem
+	cargoPrefixMax   []cargoUpperItem
+	cargoEndpoints   []cargoKey
+	cargoSlotMask    []uint64
+	cargoSlotWords   []uint64
 	fallback         []*Matcher
 	rubyTable        *rubyMaskTable
 }
@@ -693,7 +733,257 @@ func NewMatcherSet(c Comparer, matchers []*Matcher) *MatcherSet {
 			}
 		}
 	}
+	if _, isCargo := c.(cargoComparer); isCargo && len(ms.broken) == 0 {
+		ms.cargoFast = true
+		ms.buildCargoIndex()
+	}
 	return ms
+}
+
+func (ms *MatcherSet) buildCargoIndex() {
+	// First try building a 1-D elementary interval point-location table over all sorted
+	// unique endpoints. A lookup then needs a single binary search + one mask/word copy
+	// instead of scanning overlapping spans (e.g., RustSec's "0.0.0-0" lower bounds).
+	rawCap := len(ms.exact) + len(ms.leftOpen) + len(ms.rightOpen) + 2*len(ms.spans)
+	eps := make([]cargoKey, 0, rawCap)
+	for _, it := range ms.exact {
+		eps = append(eps, it.v.(*cargoVersion).key)
+	}
+	for _, s := range ms.leftOpen {
+		eps = append(eps, s.hi.v.(*cargoVersion).key)
+	}
+	for _, s := range ms.rightOpen {
+		eps = append(eps, s.lo.v.(*cargoVersion).key)
+	}
+	for _, s := range ms.spans {
+		eps = append(eps, s.lo.v.(*cargoVersion).key)
+		eps = append(eps, s.hi.v.(*cargoVersion).key)
+	}
+	if len(eps) > 1 {
+		slices.SortFunc(eps, func(a, b cargoKey) int { return compareCargoKey(&a, &b) })
+		uniq := eps[:1]
+		for i := 1; i < len(eps); i++ {
+			if compareCargoKey(&eps[i], &uniq[len(uniq)-1]) != 0 {
+				uniq = append(uniq, eps[i])
+			}
+		}
+		eps = uniq
+	}
+
+	slots := 2*len(eps) + 1
+	if slots*ms.words <= maxWordMaskTable {
+		ms.cargoEndpoints = eps
+		findEp := func(k *cargoKey) int {
+			lo, hi := 0, len(eps)
+			for lo < hi {
+				mid := int(uint(lo+hi) >> 1)
+				c := compareCargoKey(k, &eps[mid])
+				if c == 0 {
+					return mid
+				}
+				if c < 0 {
+					hi = mid
+				} else {
+					lo = mid + 1
+				}
+			}
+			return lo
+		}
+
+		type sweepEvent struct {
+			slot  int32
+			delta int32 // +(setIdx+1) to enter, -(setIdx+1) to leave
+		}
+		evCap := len(ms.unbounded) + 2*(len(ms.exact)+len(ms.leftOpen)+len(ms.rightOpen)+len(ms.spans))
+		events := make([]sweepEvent, 0, evCap)
+		addInterval := func(start, end, setIdx int) {
+			if start >= end {
+				return
+			}
+			d := int32(setIdx + 1)
+			events = append(events, sweepEvent{slot: int32(start), delta: d})
+			if end < slots {
+				events = append(events, sweepEvent{slot: int32(end), delta: -d})
+			}
+		}
+		for _, g := range ms.unbounded {
+			addInterval(0, slots, g)
+		}
+		for _, it := range ms.exact {
+			k := it.v.(*cargoVersion).key
+			idx := findEp(&k)
+			addInterval(2*idx+1, 2*idx+2, it.setIdx)
+		}
+		for _, s := range ms.leftOpen {
+			k := s.hi.v.(*cargoVersion).key
+			idx := findEp(&k)
+			end := 2*idx + 1
+			if s.closed {
+				end++
+			}
+			addInterval(0, end, s.setIdx)
+		}
+		for _, s := range ms.rightOpen {
+			k := s.lo.v.(*cargoVersion).key
+			idx := findEp(&k)
+			addInterval(2*idx+1, slots, s.setIdx)
+		}
+		for _, s := range ms.spans {
+			loK := s.lo.v.(*cargoVersion).key
+			hiK := s.hi.v.(*cargoVersion).key
+			loIdx := findEp(&loK)
+			hiIdx := findEp(&hiK)
+			end := 2*hiIdx + 1
+			if s.closed {
+				end++
+			}
+			addInterval(2*loIdx+1, end, s.setIdx)
+		}
+
+		// Counting-sort events by slot in O(slots + len(events)).
+		counts := make([]int32, slots+1)
+		for _, ev := range events {
+			counts[ev.slot+1]++
+		}
+		for i := 1; i <= slots; i++ {
+			counts[i] += counts[i-1]
+		}
+		sorted := make([]sweepEvent, len(events))
+		offsets := make([]int32, slots)
+		copy(offsets, counts[:slots])
+		for _, ev := range events {
+			pos := offsets[ev.slot]
+			sorted[pos] = ev
+			offsets[ev.slot] = pos + 1
+		}
+
+		active := make([]int32, ms.n)
+		if ms.words == 1 {
+			ms.cargoSlotMask = make([]uint64, slots)
+			var cur uint64
+			for slot := range slots {
+				for idx := counts[slot]; idx < counts[slot+1]; idx++ {
+					d := sorted[idx].delta
+					if d > 0 {
+						g := int(d - 1)
+						if active[g] == 0 {
+							cur |= uint64(1) << uint(g)
+						}
+						active[g]++
+					} else {
+						g := int(-d - 1)
+						active[g]--
+						if active[g] == 0 {
+							cur &^= uint64(1) << uint(g)
+						}
+					}
+				}
+				ms.cargoSlotMask[slot] = cur
+			}
+		} else {
+			w := ms.words
+			ms.cargoSlotWords = make([]uint64, slots*w)
+			cur := make([]uint64, w)
+			for slot := range slots {
+				for idx := counts[slot]; idx < counts[slot+1]; idx++ {
+					d := sorted[idx].delta
+					if d > 0 {
+						g := int(d - 1)
+						if active[g] == 0 {
+							cur[g>>6] |= uint64(1) << (uint(g) & 63)
+						}
+						active[g]++
+					} else {
+						g := int(-d - 1)
+						active[g]--
+						if active[g] == 0 {
+							cur[g>>6] &^= uint64(1) << (uint(g) & 63)
+						}
+					}
+				}
+				copy(ms.cargoSlotWords[slot*w:(slot+1)*w], cur)
+			}
+		}
+		return
+	}
+
+	if len(ms.exact) > 0 {
+		ms.cargoExact = make([]cargoExactItem, len(ms.exact))
+		for i, it := range ms.exact {
+			ms.cargoExact[i] = cargoExactItem{v: it.v.(*cargoVersion).key, setIdx: it.setIdx}
+		}
+	}
+	if len(ms.leftOpen) > 0 {
+		ms.cargoLeftOpen = make([]cargoBoundItem, len(ms.leftOpen))
+		for i, s := range ms.leftOpen {
+			ms.cargoLeftOpen[i] = cargoBoundItem{v: s.hi.v.(*cargoVersion).key, setIdx: s.setIdx, closed: s.closed}
+		}
+	}
+	if len(ms.rightOpen) > 0 {
+		ms.cargoRightOpen = make([]cargoBoundItem, len(ms.rightOpen))
+		for i, s := range ms.rightOpen {
+			ms.cargoRightOpen[i] = cargoBoundItem{v: s.lo.v.(*cargoVersion).key, setIdx: s.setIdx}
+		}
+	}
+	if len(ms.spans) > 0 {
+		ms.cargoSpans = make([]cargoSpanItem, len(ms.spans))
+		ms.cargoPrefixMax = make([]cargoUpperItem, len(ms.prefixMax))
+		for i, s := range ms.spans {
+			ms.cargoSpans[i] = cargoSpanItem{
+				lo:     s.lo.v.(*cargoVersion).key,
+				hi:     s.hi.v.(*cargoVersion).key,
+				setIdx: s.setIdx,
+				closed: s.closed,
+			}
+		}
+		for i, pm := range ms.prefixMax {
+			var hi cargoKey
+			if pm.hasHi {
+				hi = pm.v.(*cargoVersion).key
+			}
+			ms.cargoPrefixMax[i] = cargoUpperItem{hi: hi, hasHi: pm.hasHi, closed: pm.closed}
+		}
+	}
+}
+
+func (ms *MatcherSet) cargoSlot(ck *cargoKey) int {
+	eps := ms.cargoEndpoints
+	lo, hi := 0, len(eps)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		e := &eps[mid]
+		var c int
+		if ck.major != e.major {
+			if ck.major < e.major {
+				c = -1
+			} else {
+				c = 1
+			}
+		} else if ck.minor != e.minor {
+			if ck.minor < e.minor {
+				c = -1
+			} else {
+				c = 1
+			}
+		} else if ck.patch != e.patch {
+			if ck.patch < e.patch {
+				c = -1
+			} else {
+				c = 1
+			}
+		} else if ck.pre != e.pre {
+			c = compareCargoPrerelease(ck.pre, e.pre)
+		}
+		if c == 0 {
+			return mid*2 + 1
+		}
+		if c < 0 {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	return lo * 2
 }
 
 // SupportsMask reports whether MatchStringMask can be used (transitive comparer with <= 64 sets).
@@ -765,6 +1055,21 @@ func (ms *MatcherSet) MatchStringMask(s string) (inMask, openMask uint64, parsed
 		} else {
 			inMask, openMask = ms.matchMaskRubyGemsFallback(rv)
 		}
+		return inMask, openMask, true
+	case cargoComparer:
+		if ms.cargoFast {
+			var ck cargoKey
+			if !parseCargoKey(s, &ck) {
+				return 0, 0, false
+			}
+			inMask, openMask = ms.matchMaskCargo(&ck)
+			return inMask, openMask, true
+		}
+		var cv cargoVersion
+		if !parseCargoInto(s, &cv) {
+			return 0, 0, false
+		}
+		inMask, openMask = ms.matchMask(&cv)
 		return inMask, openMask, true
 	default:
 		pv, err := ms.c.Parse(s)
@@ -949,6 +1254,337 @@ func (ms *MatcherSet) matchMaskNPM(nv *npmVersion) (inMask, openMask uint64) {
 	return inMask, openMask
 }
 
+func (ms *MatcherSet) matchMaskCargo(ck *cargoKey) (inMask, openMask uint64) {
+	if ms.cargoSlotMask != nil {
+		inMask = ms.cargoSlotMask[ms.cargoSlot(ck)]
+		openMask = ms.exactErrMask &^ inMask
+		return inMask, openMask
+	}
+	inMask = ms.unboundedMask
+	if len(ms.cargoExact) > 0 {
+		exact := ms.cargoExact
+		lo, hi := 0, len(exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareCargoKey(ck, &exact[mid].v) <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(exact); i++ {
+			if compareCargoKey(ck, &exact[i].v) != 0 {
+				break
+			}
+			inMask |= uint64(1) << exact[i].setIdx
+		}
+	}
+	if len(ms.cargoLeftOpen) > 0 {
+		left := ms.cargoLeftOpen
+		lo, hi := 0, len(left)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareCargoKey(ck, &left[mid].v)
+			if c < 0 || (c == 0 && left[mid].closed) {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo < len(left) {
+			inMask |= ms.leftSuffixMask[lo]
+		}
+	}
+	if len(ms.cargoRightOpen) > 0 {
+		right := ms.cargoRightOpen
+		lo, hi := 0, len(right)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareCargoKey(ck, &right[mid].v) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo > 0 {
+			inMask |= ms.rightPrefixMask[lo-1]
+		}
+	}
+	if len(ms.cargoSpans) > 0 {
+		spans := ms.cargoSpans
+		pmax := ms.cargoPrefixMax
+		lo, hi := 0, len(spans)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareCargoKey(ck, &spans[mid].lo) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo - 1; i >= 0; i-- {
+			pm := &pmax[i]
+			if pm.hasHi {
+				c := compareCargoKey(ck, &pm.hi)
+				if c > 0 || (c == 0 && !pm.closed) {
+					break
+				}
+			}
+			s := &spans[i]
+			bit := uint64(1) << s.setIdx
+			if inMask&bit != 0 {
+				continue
+			}
+			c := compareCargoKey(ck, &s.hi)
+			if c < 0 || (c == 0 && s.closed) {
+				inMask |= bit
+			}
+		}
+	}
+	openMask = ms.exactErrMask &^ inMask
+	return inMask, openMask
+}
+
+func (ms *MatcherSet) matchWordsCargo(ck *cargoKey, inWords, openWords []uint64) {
+	words := ms.words
+	inW := inWords[:words]
+	openW := openWords[:words]
+	if ms.cargoSlotWords != nil {
+		slot := ms.cargoSlot(ck)
+		copy(inW, ms.cargoSlotWords[slot*words:(slot+1)*words])
+		for w := range words {
+			openW[w] = ms.exactErrWords[w] &^ inW[w]
+		}
+		return
+	}
+	copy(inW, ms.unboundedWords)
+	if len(ms.cargoExact) > 0 {
+		exact := ms.cargoExact
+		lo, hi := 0, len(exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareCargoKey(ck, &exact[mid].v) <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(exact); i++ {
+			if compareCargoKey(ck, &exact[i].v) != 0 {
+				break
+			}
+			idx := exact[i].setIdx
+			inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+		}
+	}
+	if len(ms.cargoLeftOpen) > 0 {
+		left := ms.cargoLeftOpen
+		lo, hi := 0, len(left)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareCargoKey(ck, &left[mid].v)
+			if c < 0 || (c == 0 && left[mid].closed) {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo < len(left) {
+			if len(ms.leftSuffixWords) > 0 {
+				src := ms.leftSuffixWords[lo*words : (lo+1)*words]
+				for w := range words {
+					inW[w] |= src[w]
+				}
+			} else {
+				for i := lo; i < len(left); i++ {
+					idx := left[i].setIdx
+					inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+				}
+			}
+		}
+	}
+	if len(ms.cargoRightOpen) > 0 {
+		right := ms.cargoRightOpen
+		lo, hi := 0, len(right)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareCargoKey(ck, &right[mid].v) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo > 0 {
+			if len(ms.rightPrefixWords) > 0 {
+				src := ms.rightPrefixWords[(lo-1)*words : lo*words]
+				for w := range words {
+					inW[w] |= src[w]
+				}
+			} else {
+				for i := range lo {
+					idx := right[i].setIdx
+					inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+				}
+			}
+		}
+	}
+	if len(ms.cargoSpans) > 0 {
+		spans := ms.cargoSpans
+		pmax := ms.cargoPrefixMax
+		lo, hi := 0, len(spans)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareCargoKey(ck, &spans[mid].lo) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo - 1; i >= 0; i-- {
+			pm := &pmax[i]
+			if pm.hasHi {
+				c := compareCargoKey(ck, &pm.hi)
+				if c > 0 || (c == 0 && !pm.closed) {
+					break
+				}
+			}
+			s := &spans[i]
+			wIdx := s.setIdx >> 6
+			bit := uint64(1) << (uint(s.setIdx) & 63)
+			if inW[wIdx]&bit != 0 {
+				continue
+			}
+			c := compareCargoKey(ck, &s.hi)
+			if c < 0 || (c == 0 && s.closed) {
+				inW[wIdx] |= bit
+			}
+		}
+	}
+	for w := range words {
+		openW[w] = ms.exactErrWords[w] &^ inW[w]
+	}
+}
+
+func (ms *MatcherSet) matchCargo(ck *cargoKey, out []uint8) {
+	clear(out[:ms.n])
+	if ms.cargoSlotMask != nil {
+		inMask := ms.cargoSlotMask[ms.cargoSlot(ck)]
+		for m := inMask; m != 0; m &= m - 1 {
+			out[bits.TrailingZeros64(m)] = SetIn
+		}
+		for _, g := range ms.exactErrSets {
+			if out[g] == SetOut {
+				out[g] = SetOpen
+			}
+		}
+		return
+	}
+	if ms.cargoSlotWords != nil {
+		w := ms.words
+		slot := ms.cargoSlot(ck)
+		src := ms.cargoSlotWords[slot*w : (slot+1)*w]
+		for wi, word := range src {
+			base := wi << 6
+			for m := word; m != 0; m &= m - 1 {
+				out[base+bits.TrailingZeros64(m)] = SetIn
+			}
+		}
+		for _, g := range ms.exactErrSets {
+			if out[g] == SetOut {
+				out[g] = SetOpen
+			}
+		}
+		return
+	}
+	for _, g := range ms.unbounded {
+		out[g] = SetIn
+	}
+	if len(ms.cargoExact) > 0 {
+		exact := ms.cargoExact
+		lo, hi := 0, len(exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareCargoKey(ck, &exact[mid].v) <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(exact); i++ {
+			if compareCargoKey(ck, &exact[i].v) != 0 {
+				break
+			}
+			out[exact[i].setIdx] = SetIn
+		}
+	}
+	if len(ms.cargoLeftOpen) > 0 {
+		left := ms.cargoLeftOpen
+		lo, hi := 0, len(left)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareCargoKey(ck, &left[mid].v)
+			if c < 0 || (c == 0 && left[mid].closed) {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(left); i++ {
+			out[left[i].setIdx] = SetIn
+		}
+	}
+	if len(ms.cargoRightOpen) > 0 {
+		right := ms.cargoRightOpen
+		lo, hi := 0, len(right)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareCargoKey(ck, &right[mid].v) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := range lo {
+			out[right[i].setIdx] = SetIn
+		}
+	}
+	if len(ms.cargoSpans) > 0 {
+		spans := ms.cargoSpans
+		pmax := ms.cargoPrefixMax
+		lo, hi := 0, len(spans)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareCargoKey(ck, &spans[mid].lo) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo - 1; i >= 0; i-- {
+			pm := &pmax[i]
+			if pm.hasHi {
+				c := compareCargoKey(ck, &pm.hi)
+				if c > 0 || (c == 0 && !pm.closed) {
+					break
+				}
+			}
+			s := &spans[i]
+			if out[s.setIdx] == SetIn {
+				continue
+			}
+			c := compareCargoKey(ck, &s.hi)
+			if c < 0 || (c == 0 && s.closed) {
+				out[s.setIdx] = SetIn
+			}
+		}
+	}
+	for _, g := range ms.exactErrSets {
+		if out[g] == SetOut {
+			out[g] = SetOpen
+		}
+	}
+}
+
 func (ms *MatcherSet) matchMaskGoFallback(gv goVersion) (inMask, openMask uint64) {
 	return ms.matchMask(&gv)
 }
@@ -1094,6 +1730,21 @@ func (ms *MatcherSet) MatchStringWords(s string, inWords, openWords []uint64) (p
 		} else {
 			ms.matchWordsRubyGemsFallback(rv, inWords, openWords)
 		}
+		return true
+	case cargoComparer:
+		if ms.cargoFast {
+			var ck cargoKey
+			if !parseCargoKey(s, &ck) {
+				return false
+			}
+			ms.matchWordsCargo(&ck, inWords, openWords)
+			return true
+		}
+		var cv cargoVersion
+		if !parseCargoInto(s, &cv) {
+			return false
+		}
+		ms.matchWords(&cv, inWords, openWords)
 		return true
 	default:
 		pv, err := ms.c.Parse(s)
@@ -1851,6 +2502,21 @@ func (ms *MatcherSet) MatchString(s string, out []uint8) (parsed bool) {
 			ms.matchRubyGemsFallback(rv, out)
 		}
 		return true
+	case cargoComparer:
+		if ms.cargoFast {
+			var ck cargoKey
+			if !parseCargoKey(s, &ck) {
+				return false
+			}
+			ms.matchCargo(&ck, out)
+			return true
+		}
+		var cv cargoVersion
+		if !parseCargoInto(s, &cv) {
+			return false
+		}
+		ms.Match(&cv, out)
+		return true
 	default:
 		pv, err := ms.c.Parse(s)
 		if err != nil {
@@ -1864,6 +2530,12 @@ func (ms *MatcherSet) MatchString(s string, out []uint8) (parsed bool) {
 // Match fills out[0:n] with SetOut, SetIn, or SetOpen for parsed version v.
 // out must have length at least n.
 func (ms *MatcherSet) Match(v Version, out []uint8) {
+	if ms.cargoFast {
+		if cv, ok := v.(*cargoVersion); ok {
+			ms.matchCargo(&cv.key, out)
+			return
+		}
+	}
 	clear(out[:ms.n])
 	if ms.fallback != nil {
 		for g, m := range ms.fallback {

@@ -47,6 +47,19 @@ type EcosystemRunner interface {
 	DirectURL(cfg ProbeConfig, pkg, version string) string
 }
 
+// AuthApplier is optionally implemented by an EcosystemRunner whose direct HTTP requests
+// do not use HTTP Basic authentication (e.g. Cargo sends a raw Authorization token).
+type AuthApplier interface {
+	ApplyDirectAuth(req *http.Request, token string)
+}
+
+// ListingResolver is optionally implemented by an EcosystemRunner whose real client resolves
+// versions from a filtered metadata listing, so pulling a withheld version fails on metadata
+// (producing metadata_filtered rather than artifact_refused) while Step 5 proves the 403.
+type ListingResolver interface {
+	WithheldPullChecksMetadata() bool
+}
+
 // ProbeConfig holds connection and execution settings for a probe run.
 type ProbeConfig struct {
 	GatewayURL  string
@@ -308,10 +321,15 @@ func probeRow(ctx context.Context, eco EcosystemRunner, ins Inspector, cfg Probe
 				wantKind = "artifact_refused"
 			}
 			ev, ok := findArtifactEvent(evs, cfg.Repo, row.NormPackage, row.Version, wantKind)
-			if !ok {
-				fail("client pull missing %s audit event for %s@%s", wantKind, row.NormPackage, row.Version)
-			} else {
+			if ok {
 				checkArtifactEvent(fail, "client pull", ev, row)
+			} else if lr, isLR := eco.(ListingResolver); row.Withheld && isLR && lr.WithheldPullChecksMetadata() {
+				if !hasMetadataFilteredMatch(evs, cfg.Repo, row.NormPackage, row.Version, row.Reason, row.Advisories) {
+					fail("client pull missing metadata_filtered audit event for %s@%s (reason=%s advisories=%v)",
+						row.NormPackage, row.Version, row.Reason, row.Advisories)
+				}
+			} else {
+				fail("client pull missing %s audit event for %s@%s", wantKind, row.NormPackage, row.Version)
 			}
 		}
 	}
@@ -328,7 +346,11 @@ func probeRow(ctx context.Context, eco EcosystemRunner, ins Inspector, cfg Probe
 			fail("direct request build: %v", err)
 		} else {
 			if cfg.PullToken != "" {
-				req.SetBasicAuth("__token__", cfg.PullToken)
+				if applier, ok := eco.(AuthApplier); ok {
+					applier.ApplyDirectAuth(req, cfg.PullToken)
+				} else {
+					req.SetBasicAuth("__token__", cfg.PullToken)
+				}
 			}
 			resp, err := cfg.HTTPClient.Do(req)
 			if err != nil {
@@ -428,6 +450,10 @@ func findArtifactEvent(evs []AuditEventRecord, repo, pkg, ver, kind string) (Aud
 }
 
 func hasMetadataFiltered(evs []AuditEventRecord, repo, pkg, ver, reason string) bool {
+	return hasMetadataFilteredMatch(evs, repo, pkg, ver, reason, nil)
+}
+
+func hasMetadataFilteredMatch(evs []AuditEventRecord, repo, pkg, ver, reason string, advisories []string) bool {
 	for _, ev := range evs {
 		if ev.Kind != "metadata_filtered" || ev.Repo != repo || ev.Package != pkg || len(ev.Detail) == 0 {
 			continue
@@ -437,7 +463,20 @@ func hasMetadataFiltered(evs []AuditEventRecord, repo, pkg, ver, reason string) 
 			continue
 		}
 		for _, g := range d.Groups {
-			if slices.Contains(g.Versions, ver) && (reason == "" || g.Facts.Reason == reason) {
+			if !slices.Contains(g.Versions, ver) {
+				continue
+			}
+			if reason != "" && g.Facts.Reason != reason {
+				continue
+			}
+			allAdv := true
+			for _, id := range advisories {
+				if !slices.Contains(g.Facts.FindingIDs, id) {
+					allAdv = false
+					break
+				}
+			}
+			if allAdv {
 				return true
 			}
 		}

@@ -112,14 +112,26 @@ func New(repos []Repo, ids identity.Identifier, eng Decider, c *cache.Cache, rec
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := requestID()
-	w.Header().Set(RequestIDHeader, id)
-	browserSafe(w.Header())
+	h := w.Header()
+	h[RequestIDHeader] = []string{id}
+	browserSafe(h)
 	requests.Add(1)
-	start := time.Now()
+	logInfo := g.log.Enabled(r.Context(), slog.LevelInfo)
+	var start time.Time
+	if logInfo {
+		start = time.Now()
+	}
 	lw := &logged{ResponseWriter: w}
 	g.serve(lw, r, id)
-	g.log.Info("gateway request", "request_id", id, "method", r.Method, "path", r.URL.EscapedPath(),
-		"status", lw.status, "bytes", lw.bytes, "ms", float64(time.Since(start).Microseconds())/1000)
+	if logInfo {
+		g.log.LogAttrs(r.Context(), slog.LevelInfo, "gateway request",
+			slog.String("request_id", id),
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.EscapedPath()),
+			slog.Int("status", lw.status),
+			slog.Int64("bytes", lw.bytes),
+			slog.Float64("ms", float64(time.Since(start).Microseconds())/1000))
+	}
 }
 
 func (g *gateway) serve(w http.ResponseWriter, r *http.Request, id string) {
@@ -160,10 +172,10 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request, id string) {
 	// An adapter answers a missing Authorization header and one it cannot read alike, with
 	// "none". identity must be able to tell them apart, so the second is "invalid".
 	cred := req.Credential
-	if cred.Scheme == "none" && len(r.Header.Values("Authorization")) > 0 {
+	if cred.Scheme == "none" && len(r.Header["Authorization"]) > 0 {
 		cred = core.PresentedCredential{Scheme: "invalid"}
 	}
-	forwarded := r.Header.Values("X-Forwarded-For")
+	forwarded := r.Header["X-Forwarded-For"]
 	consumer, err := g.ids.Identify(r.Context(), cred, peer, forwarded, core.RepoID(repo))
 	switch {
 	case errors.Is(err, identity.ErrUnauthenticated):
@@ -300,11 +312,29 @@ func sendBytes(w http.ResponseWriter, body []byte) (int64, error) {
 	return n, nil
 }
 
-const sendBufSize = 32 << 10
+const (
+	smallSendBufSize = 16 << 10
+	sendBufSize      = 32 << 10
+	largeSendBufSize = 256 << 10
+)
+
+var smallSendBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, smallSendBufSize)
+		return &b
+	},
+}
 
 var sendBufPool = sync.Pool{
 	New: func() any {
 		b := make([]byte, sendBufSize)
+		return &b
+	},
+}
+
+var largeSendBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, largeSendBufSize)
 		return &b
 	},
 }
@@ -318,6 +348,10 @@ var sendBufPool = sync.Pool{
 // therefore reaches its client only after the request is logged and counted. A ResponseWriter
 // that cannot set deadlines, such as httptest.ResponseRecorder, is written without them.
 func send(w http.ResponseWriter, body io.Reader) (int64, error) {
+	return sendSized(w, body, -1)
+}
+
+func sendSized(w http.ResponseWriter, body io.Reader, sizeHint int64) (int64, error) {
 	rc := http.NewResponseController(w)
 	chunk := writeChunk
 	if chunk <= 0 {
@@ -358,8 +392,14 @@ func send(w http.ResponseWriter, body io.Reader) (int64, error) {
 		}
 	}
 
-	bufPtr := sendBufPool.Get().(*[]byte)
-	defer sendBufPool.Put(bufPtr)
+	pool := &sendBufPool
+	if sizeHint >= 0 && sizeHint <= smallSendBufSize {
+		pool = &smallSendBufPool
+	} else if sizeHint > sendBufSize {
+		pool = &largeSendBufPool
+	}
+	bufPtr := pool.Get().(*[]byte)
+	defer pool.Put(bufPtr)
 	buf := *bufPtr
 	var n int64
 	for {

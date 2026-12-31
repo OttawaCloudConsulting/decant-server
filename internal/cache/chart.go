@@ -28,7 +28,7 @@ func (c *Cache) ChartSource(repo core.RepoID, raw string) (string, bool) {
 	}
 	u := base.ResolveReference(ref)
 	source := u.String()
-	if _, err := c.resolveArtifact(repo, source); err == nil {
+	if _, ok, err := c.resolveOrigin(repo, source); ok && err == nil {
 		return source, true
 	}
 	relative, ok := strings.CutPrefix(source, base.String())

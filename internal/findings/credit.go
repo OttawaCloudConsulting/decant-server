@@ -14,14 +14,15 @@ var ghsa = credit{"GitHub Advisory Database", "https://github.com/advisories", "
 // credits names each advisory source Decant can show, by OSV ID prefix (upper case) and by
 // Trivy DB data-source ID (lower case). Licences are as recorded for launch review LIC-14.
 var credits = map[string]credit{
-	"GHSA":   ghsa,
-	"GO":     {"Go Vulnerability Database", "https://pkg.go.dev/vuln/", "CC-BY-4.0"},
-	"MAL":    {"OpenSSF Malicious Packages", "https://github.com/ossf/malicious-packages", "Apache-2.0"},
-	"PYSEC":  {"PyPA Advisory Database", "https://github.com/pypa/advisory-database", "CC-BY-4.0"},
-	"OSV":    {"OSS-Fuzz vulnerabilities", "https://github.com/google/oss-fuzz-vulns", "CC-BY-4.0"},
-	"GRADLE": {"Gradle Advisory Database", "https://github.com/gradle/advisory-database", "Apache-2.0"},
-	"GSD":    {"Global Security Database", "https://github.com/cloudsecurityalliance/gsd-database", "CC0-1.0"},
-	"EEF":    {"Erlang Ecosystem Foundation CNA", "https://cna.erlef.org/", "CC-BY-4.0"},
+	"GHSA":    ghsa,
+	"GO":      {"Go Vulnerability Database", "https://pkg.go.dev/vuln/", "CC-BY-4.0"},
+	"RUSTSEC": {"RustSec Advisory Database", "https://github.com/rustsec/advisory-db", "CC0-1.0, or CC-BY-4.0 for advisories imported from GitHub"},
+	"MAL":     {"OpenSSF Malicious Packages", "https://github.com/ossf/malicious-packages", "Apache-2.0"},
+	"PYSEC":   {"PyPA Advisory Database", "https://github.com/pypa/advisory-database", "CC-BY-4.0"},
+	"OSV":     {"OSS-Fuzz vulnerabilities", "https://github.com/google/oss-fuzz-vulns", "CC-BY-4.0"},
+	"GRADLE":  {"Gradle Advisory Database", "https://github.com/gradle/advisory-database", "Apache-2.0"},
+	"GSD":     {"Global Security Database", "https://github.com/cloudsecurityalliance/gsd-database", "CC0-1.0"},
+	"EEF":     {"Erlang Ecosystem Foundation CNA", "https://cna.erlef.org/", "CC-BY-4.0"},
 
 	"ghsa":                    ghsa,
 	"alma":                    {"AlmaLinux Product Errata", "https://errata.almalinux.org/", "no licence stated"},

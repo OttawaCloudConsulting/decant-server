@@ -106,6 +106,7 @@ const clients: Record<string, [string, string]> = {
   nuget: ['NuGet source', 'v3/index.json'],
   go: ['Go proxy', ''],
   rubygems: ['RubyGems source', ''],
+  cargo: ['Cargo registry', ''],
 }
 
 function scannerStatus(state?: string) {
@@ -125,7 +126,8 @@ export function gatewayPanel(config: Repositories, health: Health) {
     ...config.repositories.map(({ id, ecosystem }) => {
       const [label, suffix] = clients[ecosystem] ?? [ecosystemNames[ecosystem] ?? ecosystem, '']
       const image = ecosystem === 'oci'
-      const base = image ? 'docker pull ' + new URL(config.gateway_url).host : config.gateway_url
+      const base = image ? 'docker pull ' + new URL(config.gateway_url).host
+        : ecosystem === 'cargo' ? 'sparse+' + config.gateway_url : config.gateway_url
       const value = base + '/' + id + '/' + suffix
       const feed = health.ecosystems[ecosystem]
       return h('div', { class: 'endpoint' },

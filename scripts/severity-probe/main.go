@@ -22,7 +22,7 @@ import (
 
 func main() {
 	var (
-		ecosystem   = flag.String("ecosystem", "go", "ecosystem to probe (go, rubygems)")
+		ecosystem   = flag.String("ecosystem", "go", "ecosystem to probe (go, rubygems, cargo)")
 		clientFlag  = flag.String("client", "", "client to run (rubygems: both, bundle, or gem; default both)")
 		mode        = flag.String("mode", "desktop", "target edition mode: desktop or server")
 		gatewayURL  = flag.String("gateway", "http://127.0.0.1:4874", "Decant gateway base URL")

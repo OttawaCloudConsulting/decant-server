@@ -28,7 +28,14 @@ type Manifest struct {
 	UpstreamURL    string          `json:"upstream_url"`
 	RedirectPrefix string          `json:"redirect_prefix,omitempty"`
 	OSVSnapshot    *OSVSnapshot    `json:"osv_snapshot,omitempty"`
+	ArtifactOrigin string          `json:"artifact_origin,omitempty"`
+	Target         string          `json:"target,omitempty"`
+	OSVDir         string          `json:"osv_dir,omitempty"`
+	OSVZipSize     int64           `json:"osv_zip_size,omitempty"`
+	OSVLastMod     string          `json:"osv_last_modified,omitempty"`
+	OSVCSVLastMod  string          `json:"osv_csv_last_modified,omitempty"`
 	Files          []RecordedFile  `json:"files"`
+	OriginFiles    []RecordedFile  `json:"origin_files,omitempty"`
 	Artifacts      []ExpectedAsset `json:"artifacts"`
 }
 
@@ -65,12 +72,14 @@ type ExpectedAsset struct {
 	SHA256   string `json:"sha256"`
 }
 
-// ReplayCluster serves recorded upstream responses and redirect targets locally with zero
-// external network traffic.
+// ReplayCluster serves recorded upstream responses and redirect/artifact-origin targets
+// locally with zero external network traffic.
 type ReplayCluster struct {
 	Manifest       Manifest
 	UpstreamServer *httptest.Server
+	DirectServer   *httptest.Server
 	RedirectServer *httptest.Server
+	ArtifactServer *httptest.Server
 	UnexpectedHits atomic.Int64
 	mu             sync.Mutex
 	unexpected     []string
@@ -96,6 +105,10 @@ func StartReplay(dir string) (*ReplayCluster, error) {
 			}
 		}
 	}
+	byOrigin := make(map[string]RecordedFile, len(m.OriginFiles))
+	for _, f := range m.OriginFiles {
+		byOrigin[f.Path] = f
+	}
 
 	rc := &ReplayCluster{Manifest: m}
 	rc.RedirectServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -111,15 +124,11 @@ func StartReplay(dir string) (*ReplayCluster, error) {
 		http.ServeFile(w, r, filepath.Join(dir, f.RedirectFile))
 	}))
 
-	rc.UpstreamServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f, ok := byPath[r.URL.Path]
-		if !ok {
-			rc.recordUnexpected("upstream " + r.URL.Path)
+	rc.ArtifactServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f, ok := byOrigin[r.URL.Path]
+		if !ok || f.LocalFile == "" {
+			rc.recordUnexpected("artifact " + r.URL.Path)
 			http.NotFound(w, r)
-			return
-		}
-		if f.RedirectTo != "" {
-			http.Redirect(w, r, f.RedirectTo, http.StatusFound)
 			return
 		}
 		if f.ContentType != "" {
@@ -133,6 +142,33 @@ func StartReplay(dir string) (*ReplayCluster, error) {
 		}
 		http.ServeFile(w, r, filepath.Join(dir, f.LocalFile))
 	}))
+
+	serveUpstream := func(direct bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if direct && m.Ecosystem == "cargo" && r.URL.Path == "/config.json" {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, "{\"dl\":%q}\n", rc.ArtifactServer.URL+"/crates")
+				return
+			}
+			f, ok := byPath[r.URL.Path]
+			if !ok {
+				rc.recordUnexpected("upstream " + r.URL.Path)
+				http.NotFound(w, r)
+				return
+			}
+			if f.RedirectTo != "" {
+				http.Redirect(w, r, f.RedirectTo, http.StatusFound)
+				return
+			}
+			if f.ContentType != "" {
+				w.Header().Set("Content-Type", f.ContentType)
+			}
+			http.ServeFile(w, r, filepath.Join(dir, f.LocalFile))
+		}
+	}
+
+	rc.UpstreamServer = httptest.NewServer(serveUpstream(false))
+	rc.DirectServer = httptest.NewServer(serveUpstream(true))
 
 	return rc, nil
 }
@@ -156,7 +192,13 @@ func (rc *ReplayCluster) UnexpectedPaths() []string {
 
 func (rc *ReplayCluster) Close() {
 	rc.UpstreamServer.Close()
+	if rc.DirectServer != nil {
+		rc.DirectServer.Close()
+	}
 	rc.RedirectServer.Close()
+	if rc.ArtifactServer != nil {
+		rc.ArtifactServer.Close()
+	}
 }
 
 // RecordingProxy proxies requests to upstreamURL while recording every fetched file and

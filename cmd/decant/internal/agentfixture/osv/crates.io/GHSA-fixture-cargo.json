@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-cargo",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic cargo advisory for Decant tests",
+  "database_specific": {"severity": "HIGH"},
+  "affected": [{"package": {"ecosystem": "crates.io", "name": "generic-array"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0.8.0"}, {"fixed": "0.14.7"}]}]}]
+}

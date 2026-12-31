@@ -63,7 +63,7 @@ func newAgent(t *testing.T, options DesktopOptions) *agentFixture {
 	t.Helper()
 	ctx := t.Context()
 	f := &agentFixture{dir: t.TempDir(), high: finding("GHSA-high", core.Vulnerability, core.SeverityHigh), feed: map[core.Ecosystem]core.DataState{
-		core.NPM: core.Complete, core.PyPI: core.Stale, core.Maven: core.Unavailable, core.NuGet: core.Complete, core.Go: core.Complete, core.RubyGems: core.Complete,
+		core.NPM: core.Complete, core.PyPI: core.Stale, core.Maven: core.Unavailable, core.NuGet: core.Complete, core.Go: core.Complete, core.RubyGems: core.Complete, core.Cargo: core.Complete,
 	}}
 	db, err := store.Open(ctx, store.Config{Path: filepath.Join(f.dir, "check.db"), OnWrite: func(time.Duration) { f.writes.Add(1) }})
 	if err != nil {
@@ -80,7 +80,7 @@ func newAgent(t *testing.T, options DesktopOptions) *agentFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repos := map[core.RepoID]core.Ecosystem{"npm": core.NPM, "pypi": core.PyPI, "maven": core.Maven, "nuget": core.NuGet, "go": core.Go, "rubygems": core.RubyGems, "images": core.OCI}
+	repos := map[core.RepoID]core.Ecosystem{"npm": core.NPM, "pypi": core.PyPI, "maven": core.Maven, "nuget": core.NuGet, "go": core.Go, "rubygems": core.RubyGems, "cargo": core.Cargo, "images": core.OCI}
 	f.pol, err = policy.New(ctx, db, rec, policy.Config{Repos: repos})
 	if err != nil {
 		t.Fatal(err)
@@ -153,8 +153,8 @@ func (f *agentFixture) reportOnly(t *testing.T, repo core.RepoID) {
 
 func TestAgentPackageParity(t *testing.T) {
 	f := newAgent(t, DesktopOptions{})
-	const bom = `{"bomFormat":"CycloneDX","components":[{"purl":"pkg:npm/%40org/pad@1.0.0"},{"purl":"pkg:pypi/Six_Test@1.0.0"},{"purl":"pkg:maven/org/acme@1.0.0"},{"purl":"pkg:nuget/Test@1.0.0"},{"purl":"pkg:golang/github.com/Masterminds/goutils@v1.0.0"},{"purl":"pkg:gem/rexml@1.0.0"}]}`
-	const versions = `{"versions":[{"ecosystem":"npm","name":"@org/pad","version":"1.0.0"},{"ecosystem":"pypi","name":"Six_Test","version":"1.0.0"},{"ecosystem":"maven","name":"org:acme","version":"1.0.0"},{"ecosystem":"nuget","name":"Test","version":"1.0.0"},{"ecosystem":"go","name":"github.com/Masterminds/goutils","version":"v1.0.0"},{"ecosystem":"rubygems","name":"rexml","version":"1.0.0"}]}`
+	const bom = `{"bomFormat":"CycloneDX","components":[{"purl":"pkg:npm/%40org/pad@1.0.0"},{"purl":"pkg:pypi/Six_Test@1.0.0"},{"purl":"pkg:maven/org/acme@1.0.0"},{"purl":"pkg:nuget/Test@1.0.0"},{"purl":"pkg:golang/github.com/Masterminds/goutils@v1.0.0"},{"purl":"pkg:gem/rexml@1.0.0"},{"purl":"pkg:cargo/remove_dir_all@1.0.0"}]}`
+	const versions = `{"versions":[{"ecosystem":"npm","name":"@org/pad","version":"1.0.0"},{"ecosystem":"pypi","name":"Six_Test","version":"1.0.0"},{"ecosystem":"maven","name":"org:acme","version":"1.0.0"},{"ecosystem":"nuget","name":"Test","version":"1.0.0"},{"ecosystem":"go","name":"github.com/Masterminds/goutils","version":"v1.0.0"},{"ecosystem":"rubygems","name":"rexml","version":"1.0.0"},{"ecosystem":"cargo","name":"remove_dir_all","version":"1.0.0"}]}`
 	for _, tc := range []struct {
 		format   lockfile.Format
 		file     string
@@ -163,8 +163,8 @@ func TestAgentPackageParity(t *testing.T) {
 	}{
 		{lockfile.PackageLock, `{"lockfileVersion":3,"packages":{"node_modules/pad":{"version":"1.0.0"}}}`, false, 1},
 		{lockfile.Requirements, "six==1.0.0", false, 1},
-		{lockfile.CycloneDX, bom, false, 6},
-		{lockfile.CycloneDX, bom, true, 6},
+		{lockfile.CycloneDX, bom, false, 7},
+		{lockfile.CycloneDX, bom, true, 7},
 	} {
 		body := agentBody(t, AgentCheckRequest{Format: &tc.format, Content: &tc.file})
 		if tc.explicit {
@@ -172,7 +172,7 @@ func TestAgentPackageParity(t *testing.T) {
 		}
 		got := f.post(t, body, 200)
 		w := httptest.NewRecorder()
-		f.site.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/check?repository=npm&repository=pypi&repository=maven&repository=nuget&repository=go&repository=rubygems&format="+string(tc.format), strings.NewReader(tc.file)))
+		f.site.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/check?repository=npm&repository=pypi&repository=maven&repository=nuget&repository=go&repository=rubygems&repository=cargo&format="+string(tc.format), strings.NewReader(tc.file)))
 		var want view
 		if err := json.Unmarshal(w.Body.Bytes(), &want); err != nil || w.Code != 200 || len(want.Versions) != tc.count || len(got.Versions) != tc.count {
 			t.Fatalf("%s: %+v, %d %s %v", tc.format, got, w.Code, w.Body, err)
@@ -189,7 +189,7 @@ func TestAgentPackageParity(t *testing.T) {
 	}
 	f.reportOnly(t, "npm")
 	out := f.post(t, `{"versions":[{"ecosystem":"npm","name":"pad","version":"1.0.0"},{"ecosystem":"maven","name":"a:b","version":"2"}]}`, 200)
-	if !reflect.DeepEqual(out.Feeds, map[core.Ecosystem]string{core.NPM: "complete", core.PyPI: "stale", core.Maven: "unavailable", core.NuGet: "complete", core.Go: "complete", core.RubyGems: "complete"}) {
+	if !reflect.DeepEqual(out.Feeds, map[core.Ecosystem]string{core.NPM: "complete", core.PyPI: "stale", core.Maven: "unavailable", core.NuGet: "complete", core.Go: "complete", core.RubyGems: "complete", core.Cargo: "complete"}) {
 		t.Errorf("feeds: %v", out.Feeds)
 	}
 	for i, part := range []string{`"effect":"block","enforced":false,"withhold":false`, `"data":"unavailable"`} {

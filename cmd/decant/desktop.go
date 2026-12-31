@@ -83,7 +83,10 @@ func desktopConfig(root string, port int) (config, error) {
 	if port < 1 || port > 65535 {
 		return config{}, errors.New("pull port must be between 1 and 65535")
 	}
-	const files = "https://files.pythonhosted.org/packages/"
+	const (
+		files  = "https://files.pythonhosted.org/packages/"
+		crates = "https://static.crates.io/crates/"
+	)
 	cfg := config{
 		TrivyCacheDir: filepath.Join(root, "trivy"),
 		Database:      filepath.Join(root, "desktop.db"),
@@ -96,6 +99,7 @@ func desktopConfig(root string, port int) (config, error) {
 			{ID: "nuget", Ecosystem: core.NuGet, Upstream: "https://api.nuget.org/"},
 			{ID: "go", Ecosystem: core.Go, Upstream: "https://proxy.golang.org/"},
 			{ID: "rubygems", Ecosystem: core.RubyGems, Upstream: "https://rubygems.org/"},
+			{ID: "cargo", Ecosystem: core.Cargo, Upstream: "https://index.crates.io/", ArtifactOrigins: map[string]string{crates: crates}},
 		},
 	}
 	cfg.Listen.Gateway = fmt.Sprintf("127.0.0.1:%d", port)

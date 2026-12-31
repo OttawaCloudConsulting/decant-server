@@ -85,57 +85,70 @@ type source struct {
 	reads atomic.Int64
 }
 
+// ReadMetadata performs a single metadata Read under repo and budget without allocating a
+// per-request MetadataSource wrapper. It enforces the same path validation, budget, TTL, and
+// single-flight semantics as Cache.Source(repo, b).Read(ctx, ref).
+func (c *Cache) ReadMetadata(ctx context.Context, repo core.RepoID, b Budget, ref core.UpstreamRef) (adapter.RawDocument, error) {
+	if b.Docs < 1 {
+		return adapter.RawDocument{}, fmt.Errorf("%w: read 1 of %d documents", ErrBudget, b.Docs)
+	}
+	return c.readOne(ctx, repo, ref, b.DocBytes, c.ttl)
+}
+
 func (s *source) Read(ctx context.Context, ref core.UpstreamRef) (adapter.RawDocument, error) {
 	if n := s.reads.Add(1); n > int64(s.budget.Docs) {
 		return adapter.RawDocument{}, fmt.Errorf("%w: read %d of %d documents", ErrBudget, n, s.budget.Docs)
 	}
+	return s.c.readOne(ctx, s.repo, ref, s.budget.DocBytes, s.ttl)
+}
+
+func (c *Cache) readOne(ctx context.Context, repo core.RepoID, ref core.UpstreamRef, limit int64, ttl time.Duration) (adapter.RawDocument, error) {
 	var u *url.URL
 	if fastValidRelPath(ref.Path) {
-		if _, ok := s.c.repos[s.repo]; !ok {
-			return adapter.RawDocument{}, fmt.Errorf("cache: unknown repository %q", s.repo)
+		if _, ok := c.repos[repo]; !ok {
+			return adapter.RawDocument{}, fmt.Errorf("cache: unknown repository %q", repo)
 		}
 	} else {
 		var err error
-		if u, err = s.c.resolve(s.repo, ref.Path); err != nil {
+		if u, err = c.resolve(repo, ref.Path); err != nil {
 			return adapter.RawDocument{}, err
 		}
 	}
 	key := refKey(ref)
-	limit := s.budget.DocBytes
-	if s.ttl > 0 {
-		m, body, hasBody, stored, err := s.c.metadataWithBody(ctx, s.repo, key)
+	if ttl > 0 {
+		m, body, hasBody, stored, err := c.metadataWithBody(ctx, repo, key)
 		if err != nil {
 			return adapter.RawDocument{}, err
 		}
-		if stored && time.Since(m.checked) < s.ttl {
+		if stored && time.Since(m.checked) < ttl {
 			if m.size > limit {
 				return adapter.RawDocument{}, fmt.Errorf("%w: document of %d bytes, cap %d", ErrBudget, m.size, limit)
 			}
 			if hasBody {
 				return adapter.RawDocument{Header: m.header, Body: body, Gen: m.gen, Digest: [32]byte(m.blob)}, nil
 			}
-			return s.c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", s.repo, limit, s.ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
-				return s.c.load(ctx, m, limit)
+			return c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", repo, limit, ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
+				return c.load(ctx, m, limit)
 			})
 		}
 		if u == nil {
 			var err error
-			if u, err = s.c.resolve(s.repo, ref.Path); err != nil {
+			if u, err = c.resolve(repo, ref.Path); err != nil {
 				return adapter.RawDocument{}, err
 			}
 		}
-		return s.c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", s.repo, limit, s.ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
-			return s.c.fetchAndSave(ctx, s.repo, key, u, ref.Header, limit, m, stored)
+		return c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", repo, limit, ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
+			return c.fetchAndSave(ctx, repo, key, u, ref.Header, limit, m, stored)
 		})
 	}
 	if u == nil {
 		var err error
-		if u, err = s.c.resolve(s.repo, ref.Path); err != nil {
+		if u, err = c.resolve(repo, ref.Path); err != nil {
 			return adapter.RawDocument{}, err
 		}
 	}
-	return s.c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", s.repo, limit, s.ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
-		return s.c.read(ctx, s.repo, key, u, ref.Header, limit, s.ttl)
+	return c.docs.do(ctx, fmt.Sprintf("%s\x00%d\x00%d\x00%s", repo, limit, ttl, key), func(ctx context.Context) (adapter.RawDocument, error) {
+		return c.read(ctx, repo, key, u, ref.Header, limit, ttl)
 	})
 }
 

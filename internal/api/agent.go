@@ -203,7 +203,7 @@ func agentCoordinate(e lockfile.Entry) bool {
 			scope, name, _ := strings.Cut(e.Name[1:], "/")
 			return scope != "" && name != "" && !strings.ContainsAny(scope, "@:") && !strings.ContainsAny(name, "@/:") && !strings.Contains(e.Version, ":")
 		}
-	case core.PyPI, core.NuGet, core.RubyGems:
+	case core.PyPI, core.NuGet, core.RubyGems, core.Cargo:
 	case core.Go:
 		if strings.HasPrefix(e.Name, "/") || strings.HasSuffix(e.Name, "/") || strings.Contains(e.Name, "//") || strings.ContainsAny(e.Name, "@:") || strings.Contains(e.Version, ":") {
 			return false
@@ -227,7 +227,7 @@ func agentCheck(ctx context.Context, views *report.Service, coverage *findings.C
 		SchemaVersion: 1, Feeds: map[core.Ecosystem]string{}, Scanner: options.scannerState(),
 		Versions: []AgentCheckResult{}, Skipped: []skippedJSON{}, SkippedOmitted: f.SkippedOmitted,
 	}
-	for _, eco := range []core.Ecosystem{core.NPM, core.PyPI, core.Maven, core.NuGet, core.Go, core.RubyGems} {
+	for _, eco := range []core.Ecosystem{core.NPM, core.PyPI, core.Maven, core.NuGet, core.Go, core.RubyGems, core.Cargo} {
 		h, err := packageHealth(ctx, eco)
 		if err != nil {
 			return out, err
@@ -259,7 +259,7 @@ func agentCheck(ctx context.Context, views *report.Service, coverage *findings.C
 	}
 	skipped := f.Skipped
 	f.Skipped = nil
-	rep, err := views.Check(ctx, core.AnonymousID, f, []core.RepoID{"images", "npm", "pypi", "maven", "nuget", "go", "rubygems"})
+	rep, err := views.Check(ctx, core.AnonymousID, f, []core.RepoID{"images", "npm", "pypi", "maven", "nuget", "go", "rubygems", "cargo"})
 	if err != nil {
 		return out, err
 	}

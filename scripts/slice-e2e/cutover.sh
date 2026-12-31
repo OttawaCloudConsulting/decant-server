@@ -13,9 +13,10 @@ maven) eco=maven; feed=Maven; pkg=test:trial ;;
 dotnet) eco=nuget; feed=NuGet ;;
 go) eco=go; feed=Go; pkg=example.com/trial ;;
 rubygems) eco=rubygems; feed=RubyGems ;;
+cargo) eco=cargo; feed=crates.io ;;
 docker) eco=oci; pkg=team/trial ;;
 helm) eco=helm; pkg=team/trial ;;
-*) echo 'usage: cutover.sh npm|pip|maven|dotnet|go|rubygems|docker|helm' >&2; exit 2 ;;
+*) echo 'usage: cutover.sh npm|pip|maven|dotnet|go|rubygems|cargo|docker|helm' >&2; exit 2 ;;
 esac
 work=$(mktemp -d /tmp/decant-cutover.XXXXXXXX)
 export E2E_DIR=$work
@@ -51,6 +52,8 @@ else
 fi
 fixture=$PWD/scripts/slice-e2e/cutover-fixture.py
 cd "$work"
+if [ -d "$HOME/.cargo/bin" ]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
+RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
 export HOME=$work DOCKER_CONFIG=$work/docker NO_PROXY=127.0.0.1
 unset DOCKER_HOST DOCKER_CONTEXT DOCKER_CERT_PATH DOCKER_TLS_VERIFY CURL_HOME XDG_CONFIG_HOME
 python3 -I "$fixture" "$client" "$previous" "$edge" "$E2E_GW" >requests &
@@ -63,7 +66,9 @@ jq -n --arg gw "$E2E_GW" --arg api "$E2E_API" --arg debug "$E2E_DEBUG" --arg mir
 	{listen:{gateway:$gw,api:$api,debug:$debug}, gateway_url:$url, trusted_proxies:["127.0.0.2/32"],
 	 database:"decant.db", blob_dir:"blobs", trivy_cache_dir:"trivy", osv:{base_url:$mirror},
 	 repositories:[{id:"pilot",ecosystem:$eco,upstream:$up} +
-	   (if $eco=="pypi" then {artifact_origins:{($up+"/files/"):($up+"/files/")}} else {} end),
+	   (if $eco=="pypi" then {artifact_origins:{($up+"/files/"):($up+"/files/")}}
+	    elif $eco=="cargo" then {artifact_origins:{($up+"/files/crates/"):($up+"/files/crates/")}}
+	    else {} end),
 	   {id:"other",ecosystem:$eco,upstream:$up}]}' > config.json
 bootstrap=$(openssl rand -hex 32)
 SSL_CERT_FILE=$cert DECANT_BOOTSTRAP_TOKEN=$bootstrap ./decant serve -config config.json 2>serve.log &
@@ -131,6 +136,16 @@ profile() {
 			local key
 			key=$(printf '%s/' "$base" | tr '[:lower:]' '[:upper:]' | sed 's/\./__/g')
 			printf 'BUNDLE_%s: "runner:%s"\n' "$key" "$secret" >>"$dir/config"
+		fi ;;
+	cargo)
+		if [ -n "$secret" ]; then
+			printf '[http]\ncainfo = "%s"\n\n[source.crates-io]\nreplace-with = "pilot"\n\n[registries.pilot]\nindex = "sparse+%s/"\ncredential-provider = "cargo:token"\n' \
+				"$cert" "$base" >"$dir/cargo-config.toml"
+			printf '%s' "$secret" >"$dir/cargo-token"
+			chmod 600 "$dir/cargo-token"
+		else
+			printf '[http]\ncainfo = "%s"\n\n[source.crates-io]\nreplace-with = "pilot"\n\n[source.pilot]\nregistry = "sparse+%s/"\n' \
+				"$cert" "$base" >"$dir/cargo-config.toml"
 		fi ;;
 	docker|helm)
 		if [ -n "$secret" ]; then
@@ -208,6 +223,15 @@ XML
 			BUNDLE_PATH="$run/vendor/bundle" BUNDLE_DISABLE_SHARED_GEMS=true \
 			BUNDLE_RETRY=0 \
 			bundle install --gemfile "$run/Gemfile" ;;
+	cargo)
+		mkdir -p "$run/project/src"
+		printf '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\ntrial = "=%s"\n' "$v" >"$run/project/Cargo.toml"
+		printf 'pub fn demo() -> &'\''static str { trial::VERSION }\n' >"$run/project/src/lib.rs"
+		local -a cargo_env=(CARGO_HOME="$run/cargo-home" RUSTUP_HOME="$RUSTUP_HOME")
+		if [ -f "$dir/cargo-token" ]; then
+			cargo_env+=(CARGO_REGISTRIES_PILOT_TOKEN="$(cat "$dir/cargo-token")")
+		fi
+		"${clean[@]}" "${cargo_env[@]}" cargo fetch --manifest-path "$run/project/Cargo.toml" --config "$dir/cargo-config.toml" ;;
 	docker)
 		image=${base#*://}/team/trial:$v
 		if docker image inspect "$image" >/dev/null 2>&1; then exit 2; fi
@@ -228,6 +252,7 @@ verify() {
 	dotnet) test "$(restored "$run/project" trial)" = "$v" ;;
 	go) test -s "$run/gomodcache/cache/download/example.com/trial/@v/$v.zip" ;;
 	rubygems) grep -Fxq "TRIAL_VERSION = \"$v\"" "$run"/vendor/bundle/ruby/*/gems/trial-"$v"/lib/trial.rb ;;
+	cargo) find "$run/cargo-home/registry/cache" -name "trial-$v.crate" -size +0c | grep -q . ;;
 	docker) grep -Fq "Digest: $(version "$v")" "$run/output" ;;
 	helm) cmp "$v.layer" "$run/trial-$v.tgz" ;;
 	esac
@@ -271,15 +296,20 @@ attempt() {
 	if [ "$phase" = deny ]; then
 		test "$rc" != 0
 		case $client in
-		npm|pip|dotnet|rubygems)
+		npm|pip|dotnet|rubygems|cargo)
 			audit_read filtered "$v"
 			case $client in
 			npm) path=trial/-/trial-$v.tgz ;;
 			pip) path=files/trial/trial-$v-py3-none-any.whl ;;
 			dotnet) path=v3-flatcontainer/trial/$v/trial.$v.nupkg ;;
 			rubygems) path=gems/trial-$v.gem ;;
+			cargo) path=crates/trial/$v/download ;;
 			esac
-			test "$(curl -sS -L --cacert "$cert" -u "runner:$(token runner)" -o /dev/null -w '%{http_code}' "$edge/pilot/$path")" = 403
+			if [ "$client" = cargo ]; then
+				test "$(curl -sS -L --cacert "$cert" -H "Authorization: $(token runner)" -o /dev/null -w '%{http_code}' "$edge/pilot/$path")" = 403
+			else
+				test "$(curl -sS -L --cacert "$cert" -u "runner:$(token runner)" -o /dev/null -w '%{http_code}' "$edge/pilot/$path")" = 403
+			fi
 			tail -n "+$((lines+1))" requests >"$run/requests" ;;
 		esac
 	else

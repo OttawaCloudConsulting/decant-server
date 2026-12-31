@@ -46,6 +46,7 @@ var dirs = map[core.Ecosystem]string{
 	core.NuGet:    "NuGet",
 	core.Go:       "Go",
 	core.RubyGems: "RubyGems",
+	core.Cargo:    "crates.io",
 }
 
 type Config struct {
@@ -295,7 +296,7 @@ func (s *Source) Lookup(ctx context.Context, p core.PackageRef, vs []core.Versio
 		if err != nil {
 			return core.FindingSet{}, err
 		}
-		if cachedSt.equal(curSt) && !s.syncing.Load() && s.db.Epoch(s.epochKey) == ep {
+		if cachedSt.equal(curSt) && !s.syncing.Load() && !s.db.Closed() && s.db.Epoch(s.epochKey) == ep {
 			return s.matchVersions(curSt, data, vs), nil
 		}
 	}

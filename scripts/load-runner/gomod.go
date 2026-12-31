@@ -28,12 +28,15 @@ import (
 
 func runRecord(ctx context.Context, args []string) error {
 	fs := newFlagSet("record")
-	eco := fs.String("ecosystem", "go", "ecosystem to record (go, rubygems)")
-	project := fs.String("project", "", "project directory (default: scripts/slice-e2e/lockfiles/go-load or ruby-load)")
+	eco := fs.String("ecosystem", "go", "ecosystem to record (go, rubygems, cargo)")
+	project := fs.String("project", "", "project directory (default: scripts/slice-e2e/lockfiles/go-load, ruby-load or cargo-load)")
 	outDir := fs.String("out", "", "output directory for recorded upstream")
 	upstream := fs.String("upstream", "", "upstream registry URL")
-	osvBase := fs.String("osv-base", "https://osv-vulnerabilities.storage.googleapis.com", "OSV bucket URL for -record-osv")
+	osvBase := fs.String("osv-base", defaultOSVBaseURL, "OSV bucket URL for the recorded snapshot (rubygems with -record-osv, cargo; empty skips it for cargo)")
 	recordOSV := fs.Bool("record-osv", true, "also download OSV snapshot for rubygems")
+	artifactOrigin := fs.String("artifact-origin", defaultCargoArtifactOrigin, "upstream artifact origin URL prefix (cargo)")
+	target := fs.String("target", defaultCargoTarget, "pinned Rust target triple for cargo fetch --locked (cargo)")
+	extraCrates := fs.String("extra-crates", "itoa,aws-sdk-ec2", "comma-separated extra crate index files to record for metadata benchmarks (cargo)")
 	_ = fs.Parse(args)
 
 	if *eco == "rubygems" {
@@ -47,6 +50,24 @@ func runRecord(ctx context.Context, args []string) error {
 			*upstream = "https://rubygems.org"
 		}
 		return runRecordRubyGems(ctx, *project, *outDir, *upstream, *osvBase, *recordOSV)
+	}
+	if *eco == "cargo" {
+		if *project == "" {
+			*project = "scripts/slice-e2e/lockfiles/cargo-load"
+		}
+		if *outDir == "" {
+			*outDir = "data/cargo-load-recording"
+		}
+		if *upstream == "" {
+			*upstream = defaultCargoUpstream
+		}
+		var extras []string
+		for c := range strings.SplitSeq(*extraCrates, ",") {
+			if s := strings.TrimSpace(c); s != "" {
+				extras = append(extras, s)
+			}
+		}
+		return recordCargo(ctx, *project, *outDir, *upstream, *artifactOrigin, *target, extras, *osvBase)
 	}
 	if *eco != "go" {
 		return fmt.Errorf("unsupported ecosystem %q", *eco)
@@ -90,7 +111,7 @@ func runRecord(ctx context.Context, args []string) error {
 
 func runClient(ctx context.Context, args []string) error {
 	fs := newFlagSet("client")
-	eco := fs.String("ecosystem", "go", "ecosystem (go, rubygems)")
+	eco := fs.String("ecosystem", "go", "ecosystem (go, rubygems, cargo)")
 	project := fs.String("project", "", "project directory")
 	recording := fs.String("recording", "", "recorded upstream directory")
 	osvMirror := fs.String("osv-mirror", "", "URL of local OSV mirror (required for -side decant)")
@@ -100,6 +121,7 @@ func runClient(ctx context.Context, args []string) error {
 	rounds := fs.Int("rounds", 10, "number of independent rounds")
 	duringLoad := fs.Bool("during-osv-load", false, "start client concurrently with first OSV advisory load")
 	warmIndex := fs.Bool("warm-index", false, "informational Server run keeping only Bundler's compact-index cache between rounds (rubygems)")
+	target := fs.String("target", "", "pinned Rust target triple (cargo; default from recording manifest)")
 	_ = fs.Parse(args)
 
 	if *eco == "rubygems" {
@@ -110,6 +132,15 @@ func runClient(ctx context.Context, args []string) error {
 			*recording = "data/ruby-load-recording"
 		}
 		return runClientRubyGems(ctx, *project, *recording, *osvMirror, *decantBin, *edition, *side, *rounds, *duringLoad, *warmIndex)
+	}
+	if *eco == "cargo" {
+		if *project == "" {
+			*project = "scripts/slice-e2e/lockfiles/cargo-load"
+		}
+		if *recording == "" {
+			*recording = "data/cargo-load-recording"
+		}
+		return runCargoClient(ctx, *project, *recording, *osvMirror, *decantBin, *edition, *side, *rounds, *duringLoad, *target)
 	}
 	if *eco != "go" {
 		return fmt.Errorf("unsupported ecosystem %q", *eco)
@@ -412,11 +443,12 @@ func runGoDecantRound(ctx context.Context, project, decantBin, edition, osvMirro
 
 func runMetadata(ctx context.Context, args []string) error {
 	fs := newFlagSet("metadata")
+	eco := fs.String("ecosystem", "go", "ecosystem (go, rubygems, cargo)")
 	decantURL := fs.String("decant", "", "Decant gateway repo URL (e.g. http://127.0.0.1:4874/go)")
 	upstreamURL := fs.String("upstream", "", "recorded upstream URL (e.g. http://127.0.0.1:18290)")
 	token := fs.String("token", "", "optional pull token for Decant")
 	condition := fs.String("condition", "none", "condition label (none or ranges50)")
-	pathsFlag := fs.String("paths", "", "comma-separated paths (e.g. rsc.io/quote/@v/list,github.com/aws/aws-sdk-go/@v/list)")
+	pathsFlag := fs.String("paths", "", "comma-separated paths (e.g. rsc.io/quote/@v/list or it/oa/itoa,aw/s-/aws-sdk-ec2)")
 	rounds := fs.Int("rounds", 10, "number of rounds")
 	pairs := fs.Int("pairs", 100, "alternating requests per side per round (min 100)")
 	_ = fs.Parse(args)
@@ -426,7 +458,7 @@ func runMetadata(ctx context.Context, args []string) error {
 	}
 	paths := strings.Split(*pathsFlag, ",")
 	client := &http.Client{Timeout: 30 * time.Second}
-	res, err := RunMetadataBench(ctx, client, strings.TrimRight(*decantURL, "/"), strings.TrimRight(*upstreamURL, "/"), *token, *condition, paths, *rounds, *pairs)
+	res, err := RunMetadataBenchWithEcosystem(ctx, client, *eco, strings.TrimRight(*decantURL, "/"), strings.TrimRight(*upstreamURL, "/"), *token, *condition, paths, *rounds, *pairs)
 	if err != nil {
 		return err
 	}
@@ -439,13 +471,21 @@ func runMetadata(ctx context.Context, args []string) error {
 // RunMetadataBench alternates requests to upstream and Decant (warm cache), validating status,
 // headers and body outside the timed section, and emits Go benchmark lines for benchstat.
 func RunMetadataBench(ctx context.Context, client *http.Client, decantBase, upstreamBase, token, condition string, paths []string, rounds, pairs int) ([]string, error) {
+	return RunMetadataBenchWithEcosystem(ctx, client, "go", decantBase, upstreamBase, token, condition, paths, rounds, pairs)
+}
+
+func RunMetadataBenchWithEcosystem(ctx context.Context, client *http.Client, ecosystem, decantBase, upstreamBase, token, condition string, paths []string, rounds, pairs int) ([]string, error) {
 	fetch := func(base, p, tok string) (time.Duration, int, http.Header, []byte, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+strings.TrimPrefix(p, "/"), nil)
 		if err != nil {
 			return 0, 0, nil, nil, err
 		}
 		if tok != "" {
-			req.SetBasicAuth("__token__", tok)
+			if ecosystem == "cargo" {
+				req.Header.Set("Authorization", tok)
+			} else {
+				req.SetBasicAuth("__token__", tok)
+			}
 		}
 		start := time.Now()
 		resp, err := client.Do(req)

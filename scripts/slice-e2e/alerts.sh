@@ -29,7 +29,7 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 public = root / "public"
-for ecosystem in ("npm", "Maven", "PyPI", "NuGet", "Go", "RubyGems"):
+for ecosystem in ("npm", "Maven", "PyPI", "NuGet", "Go", "RubyGems", "crates.io"):
     feed = public / ecosystem
     feed.mkdir(parents=True)
     with zipfile.ZipFile(feed / "all.zip", "w"):
@@ -72,7 +72,7 @@ digest=$(cat "$E2E_DIR/digest")
 jq -n --arg gw "$E2E_GW" --arg api "$E2E_API" --arg debug "$E2E_DEBUG" --arg dir "$E2E_DIR" --arg up "$up" '
 	{listen:{gateway:$gw,api:$api,debug:$debug},gateway_url:("http://"+$gw),database:($dir+"/decant.db"),
 	blob_dir:($dir+"/blobs"),trivy_cache_dir:$dir,osv:{base_url:$up,poll_interval:"1s"},
-	repositories: (["oci","npm","maven","pypi","nuget","go","rubygems"] | map({id:.,ecosystem:.,upstream:$up}))}' > "$E2E_DIR/config.json"
+	repositories: (["oci","npm","maven","pypi","nuget","go","rubygems","cargo"] | map({id:.,ecosystem:.,upstream:$up}))}' > "$E2E_DIR/config.json"
 bootstrap=$(openssl rand -hex 32)
 DECANT_BOOTSTRAP_TOKEN=$bootstrap "$E2E_DIR/decant" serve -config "$E2E_DIR/config.json" 2>"$E2E_DIR/serve.log" &
 server=$!
@@ -137,13 +137,14 @@ events() {
 	[[ $n == "$2" ]]
 }
 
-say "Six stale feeds and a missing scanner database"
-sample '(.findings | [.go,.maven,.npm,.nuget,.pypi,.rubygems] | all(.available and .stale)) and (.findings.scan.db_available | not)' \
-	'stale_go=firing stale_maven=firing stale_npm=firing stale_nuget=firing stale_pypi=firing stale_rubygems=firing stale_trivy=firing'
+say "Seven stale feeds and a missing scanner database"
+sample '(.findings | [.cargo,.go,.maven,.npm,.nuget,.pypi,.rubygems] | all(.available and .stale)) and (.findings.scan.db_available | not)' \
+	'stale_cargo=firing stale_go=firing stale_maven=firing stale_npm=firing stale_nuget=firing stale_pypi=firing stale_rubygems=firing stale_trivy=firing'
 sample
-for feed in npm Maven PyPI NuGet Go RubyGems; do
+for entry in npm:npm Maven:maven PyPI:pypi NuGet:nuget Go:go RubyGems:rubygems crates.io:cargo; do
+	feed=${entry%%:*}
+	name=${entry#*:}
 	touch "$E2E_DIR/public/$feed/modified_id.csv"
-	name=$(tr '[:upper:]' '[:lower:]' <<<"$feed")
 	sample ".findings.$name | .available and (.stale | not)" "stale_$name=resolved"
 done
 

@@ -33,6 +33,16 @@ def tar(name, data):
     return out.getvalue()
 
 
+def tar_entries(entries):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as archive:
+        for name, data in entries.items():
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            archive.addfile(entry, io.BytesIO(data))
+    return out.getvalue()
+
+
 def zipped(entries):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
@@ -90,6 +100,7 @@ npm = {}
 wheels = []
 releases = {}
 ruby_info_lines = []
+cargo_lines = []
 for v in versions:
     if client == "npm":
         path = f"/trial/-/trial-{v}.tgz"
@@ -218,6 +229,32 @@ for v in versions:
         ruby_info_lines.append(
             f"{v} |checksum:{hashlib.sha256(gem_bytes).hexdigest()}\n"
         )
+    elif client == "cargo":
+        crate_tar = tar_entries(
+            {
+                f"trial-{v}/Cargo.toml": (
+                    f'[package]\nname = "trial"\nversion = "{v}"\nedition = "2021"\n'
+                ).encode(),
+                f"trial-{v}/src/lib.rs": f'pub const VERSION: &str = "{v}";\n'.encode(),
+            }
+        )
+        crate_bytes = gzip.compress(crate_tar, mtime=0)
+        path = f"/files/crates/trial/{v}/download"
+        files[path] = crate_bytes
+        cksum = hashlib.sha256(crate_bytes).hexdigest()
+        cargo_lines.append(
+            json.dumps(
+                {
+                    "name": "trial",
+                    "vers": v,
+                    "deps": [],
+                    "cksum": cksum,
+                    "features": {},
+                    "yanked": False,
+                },
+                separators=(",", ":"),
+            )
+        )
     else:
         registry(v)
 
@@ -250,6 +287,8 @@ files["/names"] = b"---\ntrial\n"
 files["/versions"] = (
     f"created_at: 2026-01-01T00:00:00Z\n---\ntrial {','.join(versions)} {hashlib.md5(ruby_info).hexdigest()}\n"
 ).encode()
+files["/config.json"] = encode({"dl": previous + "/files/crates"})
+files["/tr/ia/trial"] = ("\n".join(cargo_lines) + "\n").encode() if cargo_lines else b""
 files["/v2/"] = b"{}"
 
 
@@ -304,6 +343,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Repr-Digest", f"sha-256=:{b64}:")
             self.send_header("ETag", f'"{hashlib.md5(data).hexdigest()}"')
         elif path.endswith(".gem"):
+            mime = "application/octet-stream"
+        elif path == "/tr/ia/trial":
+            mime = "text/plain; charset=utf-8"
+        elif path.startswith("/files/crates/"):
             mime = "application/octet-stream"
         if "/manifests/" in path:
             mime = "application/vnd.oci.image.manifest.v1+json"

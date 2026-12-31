@@ -93,7 +93,7 @@ func (g *gateway) artifact(w http.ResponseWriter, r *http.Request, c *call) {
 	if r.Method == http.MethodHead {
 		return
 	}
-	if n, err := send(w, body); err == nil && n == e.Size {
+	if n, err := sendSized(w, body, e.Size); err == nil && n == e.Size {
 		g.cache.RecordServed(cached)
 	}
 }
