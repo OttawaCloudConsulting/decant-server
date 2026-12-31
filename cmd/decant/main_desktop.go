@@ -30,7 +30,7 @@ import (
 var icon []byte
 
 func main() {
-	port, err := parseDesktopArgs(os.Args[1:])
+	port, overrides, err := parseDesktopArgs(os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Println("Usage: Decant [-port number] [-version]")
 		return
@@ -40,7 +40,7 @@ func main() {
 		return
 	}
 	if err == nil {
-		err = desktop(port, func(site http.Handler, dirs desktopDirs) error {
+		err = desktop(port, overrides, func(site http.Handler, dirs desktopDirs) error {
 			app := &options.App{
 				Title: "Decant Desktop",
 				Width: 1280, Height: 860,

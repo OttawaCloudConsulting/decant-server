@@ -52,7 +52,7 @@ func TestDesktopMenu(t *testing.T) {
 func TestDesktopDefaults(t *testing.T) {
 	cfg, err := desktopConfig(t.TempDir(), desktopPort)
 	if err != nil || cfg.Listen.Gateway != "127.0.0.1:4874" || cfg.GatewayURL != "http://"+cfg.Listen.Gateway ||
-		cfg.Listen.API != "" || cfg.Listen.Debug != "" || len(cfg.Repositories) != 5 {
+		cfg.Listen.API != "" || cfg.Listen.Debug != "" || len(cfg.Repositories) != 6 {
 		t.Fatalf("desktop defaults: %+v, %v", cfg, err)
 	}
 	for _, port := range []int{-1, 0, 65536} {
@@ -354,13 +354,13 @@ func TestDesktopArguments(t *testing.T) {
 		{"", desktopPort}, {"-psn_0_12345", desktopPort}, {"-psn_0_12345 -port 4875", 4875},
 		{"-port abc", 0}, {"-invalid", 0}, {"4875", 0}, {"-port 4875 extra", 0},
 	} {
-		got, err := parseDesktopArgs(strings.Fields(test.args))
+		got, _, err := parseDesktopArgs(strings.Fields(test.args))
 		if got != test.want || (err != nil) != (test.want == 0) {
 			t.Errorf("%q gave %d, %v", test.args, got, err)
 		}
 	}
 	for _, args := range []string{"-version", "-port 4875 -version"} {
-		if _, err := parseDesktopArgs(strings.Fields(args)); !errors.Is(err, errShowVersion) {
+		if _, _, err := parseDesktopArgs(strings.Fields(args)); !errors.Is(err, errShowVersion) {
 			t.Errorf("%q gave %v", args, err)
 		}
 	}
@@ -373,6 +373,7 @@ func TestDesktopAgentSkill(t *testing.T) {
 			"http://127.0.0.1:15432/pypi/simple/",
 			"http://127.0.0.1:15432/maven/",
 			"http://127.0.0.1:15432/nuget/v3/index.json",
+			"http://127.0.0.1:15432/go/",
 			"docker pull 127.0.0.1:15432/images/library/",
 		},
 		"decant-vulnerabilities": {"POST http://127.0.0.1:15432/-/decant/v1/check"},

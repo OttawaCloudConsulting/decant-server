@@ -28,20 +28,34 @@ type argon2id struct {
 }
 
 // passwordHasher has the OWASP minimum for argon2id, which decision 8 of the fifth slice chose.
-var passwordHasher hasher = argon2id{memory: 19456, passes: 2}
+var passwordHasher = argon2id{memory: 19456, passes: 2}
 
-// dummyHash is the hash of a random password, made once per process by New. A sign-in for a
-// name with no password is checked against it, so that it costs what a person's does.
-var dummyHash = sync.OnceValue(func() string { return passwordHasher.hash(rand.Text()) })
+// dummyHash is a valid-format argon2id PHC string with random salt and key, made once per process
+// by New. A sign-in for a name with no password is checked against it so that it runs the same
+// argon2id derivation as a stored user hash without allocating the 19 MiB working buffer at
+// process start.
+var dummyHash = sync.OnceValue(passwordHasher.dummy)
 
 var b64 = base64.RawStdEncoding
+
+func (h argon2id) format(salt, key []byte) string {
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=1$%s$%s", argon2.Version, h.memory, h.passes,
+		b64.EncodeToString(salt), b64.EncodeToString(key))
+}
 
 func (h argon2id) hash(password string) string {
 	salt := make([]byte, 16)
 	rand.Read(salt)
 	key := argon2.IDKey([]byte(password), salt, h.passes, h.memory, 1, 32)
-	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=1$%s$%s", argon2.Version, h.memory, h.passes,
-		b64.EncodeToString(salt), b64.EncodeToString(key))
+	return h.format(salt, key)
+}
+
+func (h argon2id) dummy() string {
+	salt := make([]byte, 16)
+	key := make([]byte, 32)
+	rand.Read(salt)
+	rand.Read(key)
+	return h.format(salt, key)
 }
 
 func (argon2id) check(encoded, password string) bool {

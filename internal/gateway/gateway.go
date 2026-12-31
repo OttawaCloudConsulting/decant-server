@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"uuid"
 
@@ -63,16 +64,18 @@ type Decider interface {
 }
 
 type gateway struct {
-	registry   *registry
-	publicURL  string
-	gatewayURL *url.URL
-	repos      map[core.RepoID]adapter.Adapter
-	ids        identity.Identifier
-	eng        Decider
-	cache      *cache.Cache
-	rec        audit.Recorder
-	limits     *ratelimit.Limiter
-	log        *slog.Logger
+	registry    *registry
+	publicURL   string
+	gatewayURL  *url.URL
+	repoBaseURL map[core.RepoID]*url.URL
+	repoBaseStr map[core.RepoID]string
+	repos       map[core.RepoID]adapter.Adapter
+	ids         identity.Identifier
+	eng         Decider
+	cache       *cache.Cache
+	rec         audit.Recorder
+	limits      *ratelimit.Limiter
+	log         *slog.Logger
 	// rechecks bounds artifact path step 6: revalidating metadata that lacks the requested file.
 	rechecks rechecks
 	charts   chartAnalyses
@@ -90,8 +93,17 @@ func New(repos []Repo, ids identity.Identifier, eng Decider, c *cache.Cache, rec
 	g := &gateway{publicURL: strings.TrimRight(publicURL, "/"), gatewayURL: gatewayURL,
 		repos: map[core.RepoID]adapter.Adapter{}, ids: ids, eng: eng, cache: c, rec: rec, limits: limits, log: slog.Default(),
 		rechecks: rechecks{last: map[string]time.Time{}, running: map[string]chan struct{}{}}}
+	if gatewayURL != nil {
+		g.repoBaseURL = make(map[core.RepoID]*url.URL, len(repos))
+		g.repoBaseStr = make(map[core.RepoID]string, len(repos))
+	}
 	for _, r := range repos {
 		g.repos[r.ID] = r.Adapter
+		if gatewayURL != nil {
+			u := gatewayURL.JoinPath(string(r.ID) + "/")
+			g.repoBaseURL[r.ID] = u
+			g.repoBaseStr[r.ID] = u.String()
+		}
 	}
 	return g
 }
@@ -129,7 +141,11 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request, id string) {
 		}
 	case a != nil && rest != "":
 		var err error
-		req, err = a.Parse(core.Inbound{Method: r.Method, Path: rest, Query: r.URL.Query(), Header: r.Header})
+		var query url.Values
+		if r.URL.RawQuery != "" {
+			query = r.URL.Query()
+		}
+		req, err = a.Parse(core.Inbound{Method: r.Method, Path: rest, Query: query, Header: r.Header})
 		if err != nil {
 			g.reply(w, id, http.StatusNotFound, "not found")
 			return
@@ -163,7 +179,7 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request, id string) {
 		g.fail(w, r, id, http.StatusServiceUnavailable, "identity unavailable", err)
 		return
 	}
-	if g.limits != nil && (req.Kind == adapter.Metadata || req.Kind == adapter.Artifact || req.Kind == adapter.AdvisoryQuery) {
+	if g.limits != nil && (req.Kind == adapter.Metadata || req.Kind == adapter.Artifact || req.Kind == adapter.AdvisoryQuery || req.Kind == adapter.PassThrough) {
 		key := consumer.ID
 		if consumer.Kind == core.ConsumerAnonymous {
 			// Every anonymous client shares one ID, so its source bucket alone limits it.
@@ -191,6 +207,8 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request, id string) {
 		g.feed(w, r, c)
 	case adapter.AdvisoryQuery:
 		g.advisoryQuery(w, r, c)
+	case adapter.PassThrough:
+		g.passThrough(w, r, c)
 	default:
 		g.reply(w, id, http.StatusNotFound, "not found")
 	}
@@ -280,6 +298,15 @@ func sendBytes(w http.ResponseWriter, body []byte) (int64, error) {
 	return n, nil
 }
 
+const sendBufSize = 32 << 10
+
+var sendBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, sendBufSize)
+		return &b
+	},
+}
+
 // send copies body to w in chunks of writeChunk bytes, and gives each chunk writeTimeout to be
 // written, so a reader that keeps reading is never cut off and one that stops is. When a deadline
 // passes, the write fails, the request's context is cancelled, and net/http closes the connection
@@ -290,28 +317,96 @@ func sendBytes(w http.ResponseWriter, body []byte) (int64, error) {
 // that cannot set deadlines, such as httptest.ResponseRecorder, is written without them.
 func send(w http.ResponseWriter, body io.Reader) (int64, error) {
 	rc := http.NewResponseController(w)
+	chunk := writeChunk
+	if chunk <= 0 {
+		chunk = 1 << 20
+	}
+	var rf io.ReaderFrom
+	var logW *logged
+	if l, ok := w.(*logged); ok {
+		logW = l
+		rf, _ = l.ResponseWriter.(io.ReaderFrom)
+	} else {
+		rf, _ = w.(io.ReaderFrom)
+	}
+	if rf != nil {
+		if logW != nil && logW.status == 0 {
+			logW.status = http.StatusOK
+			browserSafe(logW.Header())
+		}
+		var lr io.LimitedReader
+		var n int64
+		for {
+			if err := rc.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return n, err
+			}
+			lr.R = body
+			lr.N = chunk
+			m, err := rf.ReadFrom(&lr)
+			n += m
+			if logW != nil {
+				logW.bytes += m
+			}
+			if err != nil {
+				return n, err
+			}
+			if lr.N > 0 {
+				return n, nil
+			}
+		}
+	}
+
+	bufPtr := sendBufPool.Get().(*[]byte)
+	defer sendBufPool.Put(bufPtr)
+	buf := *bufPtr
 	var n int64
 	for {
 		if err := rc.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return n, err
 		}
-		m, err := io.CopyN(w, body, writeChunk)
-		n += m
-		if err == io.EOF {
-			return n, nil
-		}
-		if err != nil {
-			return n, err
+		rem := chunk
+		for rem > 0 {
+			p := buf
+			if int64(len(p)) > rem {
+				p = p[:rem]
+			}
+			nr, rerr := body.Read(p)
+			if nr > 0 {
+				nw, werr := w.Write(p[:nr])
+				n += int64(nw)
+				rem -= int64(nw)
+				if werr != nil {
+					return n, werr
+				}
+				if nw != nr {
+					return n, io.ErrShortWrite
+				}
+			}
+			if rerr == io.EOF {
+				return n, nil
+			}
+			if rerr != nil {
+				return n, rerr
+			}
 		}
 	}
 }
+
+var (
+	headerNosniff = []string{"nosniff"}
+	headerCSP     = []string{"default-src 'none'; sandbox"}
+)
 
 // browserSafe sets the headers that stop a browser from running anything the gateway serves:
 // upstream documents are served on decant's origin as they came, and one may hold a script.
 // Package managers, docker and helm ignore both.
 func browserSafe(h http.Header) {
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if v := h["X-Content-Type-Options"]; len(v) != 1 || v[0] != "nosniff" {
+		h["X-Content-Type-Options"] = headerNosniff
+	}
+	if v := h["Content-Security-Policy"]; len(v) != 1 || v[0] != "default-src 'none'; sandbox" {
+		h["Content-Security-Policy"] = headerCSP
+	}
 }
 
 // logged keeps a response's status and body size for the access log. It sets browserSafe's

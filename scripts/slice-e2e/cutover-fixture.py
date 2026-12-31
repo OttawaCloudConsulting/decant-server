@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 
 client, previous, edge, gateway = sys.argv[1:]
-versions = ["1.0.0", "2.0.0"]
+versions = ["1.0.0", "1.1.0"] if client == "go" else ["1.0.0", "2.0.0"]
 files = {}
 
 
@@ -147,6 +147,20 @@ for v in versions:
                 "packageHashAlgorithm": "SHA512",
             }
         )
+    elif client == "go":
+        gv = f"v{v}"
+        mod = "module example.com/trial\n\ngo 1.22\n"
+        z = zipped(
+            {
+                f"example.com/trial@{gv}/go.mod": mod,
+                f"example.com/trial@{gv}/trial.go": f"package trial\nconst Version = {gv!r}\n",
+            }
+        )
+        files[f"/example.com/trial/@v/{gv}.info"] = encode(
+            {"Version": gv, "Time": "2026-01-01T00:00:00Z"}
+        )
+        files[f"/example.com/trial/@v/{gv}.mod"] = mod.encode()
+        files[f"/example.com/trial/@v/{gv}.zip"] = z
     else:
         registry(v)
 
@@ -169,6 +183,10 @@ files["/v3/index.json"] = encode(
     }
 )
 files["/v3-flatcontainer/trial/index.json"] = encode({"versions": versions})
+files["/example.com/trial/@v/list"] = "".join(f"v{v}\n" for v in versions).encode()
+files["/example.com/trial/@latest"] = encode(
+    {"Version": f"v{versions[-1]}", "Time": "2026-01-01T00:00:00Z"}
+)
 files["/v2/"] = b"{}"
 
 

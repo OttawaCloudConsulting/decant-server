@@ -11,9 +11,10 @@ npm) eco=npm; feed=npm ;;
 pip) eco=pypi; feed=PyPI ;;
 maven) eco=maven; feed=Maven; pkg=test:trial ;;
 dotnet) eco=nuget; feed=NuGet ;;
+go) eco=go; feed=Go; pkg=example.com/trial ;;
 docker) eco=oci; pkg=team/trial ;;
 helm) eco=helm; pkg=team/trial ;;
-*) echo 'usage: cutover.sh npm|pip|maven|dotnet|docker|helm' >&2; exit 2 ;;
+*) echo 'usage: cutover.sh npm|pip|maven|dotnet|go|docker|helm' >&2; exit 2 ;;
 esac
 work=$(mktemp -d /tmp/decant-cutover.XXXXXXXX)
 export E2E_DIR=$work
@@ -29,6 +30,7 @@ pids=()
 cleanup() {
 	for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
 	wait || true
+	chmod -R u+w "$work" 2>/dev/null || true
 	rm -rf "$work"
 }
 trap cleanup EXIT
@@ -83,6 +85,10 @@ if [ -n "$feed" ]; then
 fi
 allowed=1.0.0
 blocked=2.0.0
+if [ "$client" = go ]; then
+	allowed=v1.0.0
+	blocked=v1.1.0
+fi
 version() {
 	if [ "$client" = docker ]; then cat "$1.digest"; else echo "$1"; fi
 }
@@ -113,6 +119,11 @@ profile() {
 			"$base" "$auth" >"$dir/settings.xml" ;;
 	dotnet)
 		NUGW=$dir nuget_config pilot "$base/v3/index.json" "${secret:+runner}" ;;
+	go)
+		if [ -n "$secret" ]; then
+			printf 'machine %s login runner password %s\n' "${edge#*://}" "$secret" >"$dir/netrc"
+			chmod 600 "$dir/netrc"
+		fi ;;
 	docker|helm)
 		if [ -n "$secret" ]; then
 			auth=$(printf 'runner:%s' "$secret" | base64 -w0)
@@ -173,6 +184,13 @@ XML
 		nuget_project "$run/project" "trial:[$v]" >/dev/null
 		"${clean[@]}" DOTNET_CLI_TELEMETRY_OPTOUT=1 NUGET_PACKAGES="$run/packages" \
 			dotnet restore project --disable-build-servers --no-http-cache --configfile "$dir/nuget-pilot.config" -p:NuGetAudit=false ;;
+	go)
+		if [ -f "$dir/netrc" ]; then
+			cp "$dir/netrc" "$run/.netrc"
+			chmod 600 "$run/.netrc"
+		fi
+		"${clean[@]}" GOPROXY="$base" GOSUMDB=off GOMODCACHE="$run/gomodcache" GOCACHE="$run/gocache" \
+			go mod download "example.com/trial@$v" ;;
 	docker)
 		image=${base#*://}/team/trial:$v
 		if docker image inspect "$image" >/dev/null 2>&1; then exit 2; fi
@@ -191,6 +209,7 @@ verify() {
 	pip) grep -Fxq "Version: $v" "$run/site/trial-$v.dist-info/METADATA" ;;
 	maven) test -s "$run/repo/test/trial/$v/trial-$v.pom" ;;
 	dotnet) test "$(restored "$run/project" trial)" = "$v" ;;
+	go) test -s "$run/gomodcache/cache/download/example.com/trial/@v/$v.zip" ;;
 	docker) grep -Fq "Digest: $(version "$v")" "$run/output" ;;
 	helm) cmp "$v.layer" "$run/trial-$v.tgz" ;;
 	esac

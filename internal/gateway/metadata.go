@@ -39,8 +39,36 @@ func (g *gateway) metadata(w http.ResponseWriter, r *http.Request, c *call) {
 		g.fail(w, r, c.id, http.StatusServiceUnavailable, "findings unavailable", err)
 		return
 	}
-	baseURL := g.base(r, c.repo)
-	resp, tag, err := g.renderMetadata(entry, idx, versions, baseURL, pd)
+	baseURL, baseStr := g.baseWithString(r, c.repo)
+	resp, tag, err := g.renderMetadata(entry, idx, versions, baseURL, baseStr, pd)
+	if errors.Is(err, adapter.ErrAllWithheld) {
+		if ev, ok := filtered(c, pd); ok {
+			if _, err := g.rec.Record(r.Context(), ev); err != nil {
+				g.fail(w, r, c.id, http.StatusServiceUnavailable, "the audit log is unavailable", err)
+				return
+			}
+		}
+		var d core.Decision
+		for i := range pd.Decisions {
+			if pd.Decisions[i].Withhold() {
+				d = pd.Decisions[i]
+				break
+			}
+		}
+		refusal := adapter.Refusal{Decision: d, RequestID: c.id}
+		if g.publicURL != "" {
+			refusal.Explain, _ = url.Parse(g.publicURL + "/requests/" + c.id)
+		}
+		refResp := c.a.Refuse(c.req, refusal)
+		for k, vs := range refResp.Header {
+			w.Header()[http.CanonicalHeaderKey(k)] = slices.Clone(vs)
+		}
+		w.WriteHeader(refResp.Status)
+		if r.Method != http.MethodHead {
+			sendBytes(w, refResp.Body)
+		}
+		return
+	}
 	if err != nil {
 		g.fail(w, r, c.id, http.StatusBadGateway, "the upstream document could not be rendered", err)
 		return
@@ -55,8 +83,7 @@ func (g *gateway) metadata(w http.ResponseWriter, r *http.Request, c *call) {
 	writeMetadataTag(w, r, resp, tag)
 }
 
-func (g *gateway) renderMetadata(entry *indexCacheEntry, idx adapter.Index, versions []core.VersionRef, baseURL *url.URL, pd core.PackageDecisions) (core.Response, string, error) {
-	baseStr := baseURL.String()
+func (g *gateway) renderMetadata(entry *indexCacheEntry, idx adapter.Index, versions []core.VersionRef, baseURL *url.URL, baseStr string, pd core.PackageDecisions) (core.Response, string, error) {
 	if entry != nil {
 		if resp, tag, ok := entry.lookupRendered(baseStr, pd.Decisions); ok {
 			return resp, tag, nil
@@ -98,10 +125,15 @@ func (g *gateway) indexMetadata(ctx context.Context, c *call, src *source) (*ind
 		upstream: upstreamRefKey(c.req.Upstream),
 	}
 	catalogEpoch := g.cache.CatalogEpoch()
+	var singlePrefetch [1]recordedRead
 	var prefetched []recordedRead
 	if entry := g.indexes.get(key); entry != nil && entry.catalogEpoch == catalogEpoch {
 		matched := true
-		prefetched = make([]recordedRead, 0, len(entry.deps))
+		if len(entry.deps) <= len(singlePrefetch) {
+			prefetched = singlePrefetch[:0]
+		} else {
+			prefetched = make([]recordedRead, 0, len(entry.deps))
+		}
 		for _, dep := range entry.deps {
 			doc, err := src.Read(ctx, dep.ref)
 			prefetched = append(prefetched, recordedRead{key: dep.key, doc: doc, err: err})
@@ -548,6 +580,9 @@ func (g *gateway) indexFailed(w http.ResponseWriter, r *http.Request, c *call, r
 }
 
 func (g *gateway) base(r *http.Request, repo core.RepoID) *url.URL {
+	if u := g.repoBaseURL[repo]; u != nil {
+		return u
+	}
 	if g.gatewayURL != nil {
 		return g.gatewayURL.JoinPath(string(repo) + "/")
 	}
@@ -556,6 +591,14 @@ func (g *gateway) base(r *http.Request, repo core.RepoID) *url.URL {
 		scheme = "https"
 	}
 	return &url.URL{Scheme: scheme, Host: r.Host, Path: "/" + string(repo) + "/"}
+}
+
+func (g *gateway) baseWithString(r *http.Request, repo core.RepoID) (*url.URL, string) {
+	if u := g.repoBaseURL[repo]; u != nil {
+		return u, g.repoBaseStr[repo]
+	}
+	u := g.base(r, repo)
+	return u, u.String()
 }
 
 type warnSingleKey struct {
@@ -725,7 +768,10 @@ func facts(d *core.Decision, pd core.PackageDecisions) audit.DecisionFacts {
 // etag is a strong tag over the rendered bytes, never the upstream document's tag: that one
 // would keep a client on an old filtered copy after an advisory or rule changed.
 func etag(body []byte) string {
-	sum := sha256.Sum256(body)
+	return etagFromDigest(sha256.Sum256(body))
+}
+
+func etagFromDigest(sum [32]byte) string {
 	var buf [1 + 43 + 1]byte
 	buf[0] = '"'
 	base64.RawURLEncoding.Encode(buf[1:44], sum[:])

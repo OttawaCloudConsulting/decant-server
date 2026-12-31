@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter"
+	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/gomod"
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/maven"
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/npm"
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/nuget"
@@ -92,6 +93,7 @@ var adapters = map[core.Ecosystem]adapter.Adapter{
 	core.PyPI:  pypi.Adapter{},
 	core.Maven: maven.Adapter{},
 	core.NuGet: nuget.Adapter{},
+	core.Go:    gomod.Adapter{},
 }
 
 var findingsMetrics = expvar.NewMap("findings")

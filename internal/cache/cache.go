@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -101,6 +102,15 @@ type Repo struct {
 	// prefix matches byte for byte, with "/" appended when it lacks one, and the longest match
 	// wins.
 	ArtifactOrigins map[string]*url.URL
+	// AllowLocalHash opts this repository into computing and recording a local SHA-256 digest
+	// when an adapter returns core.LocalSHA256 (for ecosystems whose metadata publishes no file
+	// checksum, such as Go modules and Composer). Repositories without this opt-in refuse
+	// core.LocalSHA256 with ErrIntegrity.
+	AllowLocalHash bool
+	// RedirectOrigins lists HTTPS URL prefixes that Fill may follow one redirect to, forwarding
+	// no headers and redacting any query string from logs and errors. When a prefix here is also
+	// mapped in ArtifactOrigins, the redirect target is rewritten to that mapped base URL.
+	RedirectOrigins []string
 }
 
 type Config struct {
@@ -115,17 +125,19 @@ type Config struct {
 }
 
 type Cache struct {
-	traffic      traffic
-	db           *store.DB
-	blobs        blob.Store
-	client       *http.Client
-	ttl          time.Duration
-	repos        map[core.RepoID]*url.URL
-	origins      map[core.RepoID]map[string]*url.URL
-	docs         group[adapter.RawDocument]
-	fills        group[Entry]
-	metaBlobs    metaBlobCache
-	catalogEpoch atomic.Uint64
+	traffic        traffic
+	db             *store.DB
+	blobs          blob.Store
+	client         *http.Client
+	ttl            time.Duration
+	repos          map[core.RepoID]*url.URL
+	origins        map[core.RepoID]map[string]*url.URL
+	allowLocalHash map[core.RepoID]bool
+	redirects      map[core.RepoID][]string
+	docs           group[adapter.RawDocument]
+	fills          group[Entry]
+	metaBlobs      metaBlobCache
+	catalogEpoch   atomic.Uint64
 }
 
 // New applies the cache's migrations to db.
@@ -133,7 +145,13 @@ func New(ctx context.Context, db *store.DB, cfg Config) (*Cache, error) {
 	if err := db.Migrate(ctx, schema); err != nil {
 		return nil, err
 	}
-	c := &Cache{db: db, blobs: cfg.Blobs, client: cfg.Client, ttl: cfg.TTL, repos: map[core.RepoID]*url.URL{}, origins: map[core.RepoID]map[string]*url.URL{}}
+	c := &Cache{
+		db: db, blobs: cfg.Blobs, client: cfg.Client, ttl: cfg.TTL,
+		repos:          map[core.RepoID]*url.URL{},
+		origins:        map[core.RepoID]map[string]*url.URL{},
+		allowLocalHash: map[core.RepoID]bool{},
+		redirects:      map[core.RepoID][]string{},
+	}
 	c.traffic.since = time.Now().UTC()
 	if c.client == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
@@ -149,6 +167,16 @@ func New(ctx context.Context, db *store.DB, cfg Config) (*Cache, error) {
 		c.origins[r.ID] = map[string]*url.URL{}
 		for _, prefix := range slices.Sorted(maps.Keys(r.ArtifactOrigins)) {
 			c.origins[r.ID][strings.TrimSuffix(prefix, "/")+"/"] = dir(r.ArtifactOrigins[prefix])
+		}
+		if r.AllowLocalHash {
+			c.allowLocalHash[r.ID] = true
+		}
+		if len(r.RedirectOrigins) > 0 {
+			pfxs := make([]string, 0, len(r.RedirectOrigins))
+			for _, p := range r.RedirectOrigins {
+				pfxs = append(pfxs, strings.TrimSuffix(p, "/")+"/")
+			}
+			c.redirects[r.ID] = pfxs
 		}
 	}
 	return c, nil
@@ -232,9 +260,18 @@ type fillOptions struct {
 	chart bool
 }
 
+type sha256Staged interface {
+	Sum256() blob.Digest
+}
+
 func (c *Cache) fillVerified(ctx context.Context, repo core.RepoID, key core.ArtifactKey, at adapter.Located, opts fillOptions) (Entry, error) {
-	h, err := hasher(at.Integrity)
-	if err != nil {
+	var localHash bool
+	if at.Integrity.Algorithm == core.LocalSHA256 {
+		if !c.allowLocalHash[repo] || len(at.Integrity.Digest) != 0 {
+			return Entry{}, fmt.Errorf("%w: %s %s: local checksum opt-in is not enabled", ErrIntegrity, repo, key)
+		}
+		localHash = true
+	} else if err := checkIntegritySpec(at.Integrity); err != nil {
 		return Entry{}, fmt.Errorf("%w: %s %s: %v", ErrIntegrity, repo, key, err)
 	}
 	u, err := c.resolveArtifact(repo, at.Source.Path)
@@ -245,11 +282,11 @@ func (c *Cache) fillVerified(ctx context.Context, repo core.RepoID, key core.Art
 		if e, ok, err := c.Lookup(ctx, repo, key); err != nil || ok {
 			return e, err
 		}
-		return c.fill(ctx, repo, key, at, u, h, opts)
+		return c.fill(ctx, repo, key, at, u, localHash, opts)
 	})
 }
 
-func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey, at adapter.Located, u *url.URL, h hash.Hash, opts fillOptions) (Entry, error) {
+func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey, at adapter.Located, u *url.URL, localHash bool, opts fillOptions) (Entry, error) {
 	var resp *http.Response
 	var err error
 	if opts.size > maxArtifactBytes {
@@ -259,9 +296,12 @@ func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey
 	if opts.size >= 0 {
 		limit = opts.size
 	}
+	fetchURL := u
 	if opts.chart {
 		resp, err = c.getChart(ctx, u)
 		limit = 16 << 20
+	} else if len(c.redirects[repo]) > 0 {
+		resp, fetchURL, err = c.getWithAllowedRedirect(ctx, repo, u, at.Source.Header)
 	} else {
 		resp, err = c.get(ctx, u, at.Source.Header, "", "")
 	}
@@ -269,7 +309,7 @@ func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey
 		return Entry{}, fmt.Errorf("%w: %v", ErrUpstream, err)
 	}
 	defer resp.Body.Close()
-	if err := statusErr(resp, u); err != nil {
+	if err := statusErr(resp, fetchURL); err != nil {
 		return Entry{}, err
 	}
 	if limit == maxArtifactBytes && resp.ContentLength > limit {
@@ -280,9 +320,29 @@ func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey
 		return Entry{}, err
 	}
 	defer staged.Abort()
-	n, err := copyArtifact(io.MultiWriter(staged, h), resp.Body, limit)
+	// Reuse the blob store's SHA-256 digest when available so SHA-256 and LocalSHA256
+	// artifacts are hashed once instead of twice, still verifying before Commit.
+	ds, reuseSHA256 := staged.(sha256Staged)
+	reuseSHA256 = reuseSHA256 && (localHash || at.Integrity.Algorithm == core.SHA256)
+	var h hash.Hash
+	var dst io.Writer = staged
+	if !reuseSHA256 {
+		if localHash {
+			h = sha256.New()
+		} else {
+			h, err = hasher(at.Integrity)
+			if err != nil {
+				return Entry{}, fmt.Errorf("%w: %s %s: %v", ErrIntegrity, repo, key, err)
+			}
+		}
+		dst = io.MultiWriter(staged, h)
+	}
+	n, err := copyArtifactSized(dst, resp.Body, limit, resp.ContentLength)
 	if err != nil {
-		return Entry{}, fmt.Errorf("%w: GET %s: %v", ErrUpstream, u.Redacted(), err)
+		return Entry{}, fmt.Errorf("%w: GET %s: %v", ErrUpstream, safeURL(fetchURL), err)
+	}
+	if localHash && resp.ContentLength > 0 && n < resp.ContentLength {
+		return Entry{}, fmt.Errorf("%w: GET %s: truncated response (%d of %d bytes)", ErrUpstream, safeURL(fetchURL), n, resp.ContentLength)
 	}
 	if n > maxArtifactBytes {
 		return Entry{}, ErrArtifactTooLarge
@@ -293,14 +353,24 @@ func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey
 	if n > limit {
 		return Entry{}, ErrBudget
 	}
-	if got := h.Sum(nil); !bytes.Equal(got, at.Integrity.Digest) {
+	var got []byte
+	if reuseSHA256 {
+		sum := ds.Sum256()
+		got = sum[:]
+	} else {
+		got = h.Sum(nil)
+	}
+	integrity := at.Integrity
+	if localHash {
+		integrity = core.Integrity{Algorithm: core.LocalSHA256, Digest: slices.Clone(got)}
+	} else if !bytes.Equal(got, at.Integrity.Digest) {
 		return Entry{}, fmt.Errorf("%w: %s %s: got %x, want %x", ErrIntegrity, repo, key, got, at.Integrity.Digest)
 	}
 	d, err := staged.Commit(ctx)
 	if err != nil {
 		return Entry{}, err
 	}
-	e := Entry{Repo: repo, Key: key, Version: at.Version, Blob: d, Size: n, Integrity: at.Integrity, Fetched: time.Now()}
+	e := Entry{Repo: repo, Key: key, Version: at.Version, Blob: d, Size: n, Integrity: integrity, Fetched: time.Now()}
 	err = c.db.Write(ctx, func(tx store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO cache_artifact
 			(repo, key, version, version_digest, blob, size, integrity_alg, integrity, fetched_at)
@@ -312,6 +382,106 @@ func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey
 		return Entry{}, err
 	}
 	return e, nil
+}
+
+func isRedirect(code int) bool {
+	switch code {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return true
+	}
+	return false
+}
+
+// getWithAllowedRedirect follows at most one HTTPS redirect whose Location is under an
+// approved RedirectOrigins prefix for repo. No request headers are forwarded to the target,
+// and any signed query string is kept out of errors. If the same prefix is mapped in
+// ArtifactOrigins, the request is rewritten to the mapped base URL for offline replay.
+func (c *Cache) getWithAllowedRedirect(ctx context.Context, repo core.RepoID, u *url.URL, h map[string][]string) (*http.Response, *url.URL, error) {
+	resp, err := c.get(ctx, u, h, "", "")
+	if err != nil || !isRedirect(resp.StatusCode) {
+		return resp, u, err
+	}
+	loc := resp.Header.Get("Location")
+	target, err := url.Parse(loc)
+	if err != nil || target.Scheme != "https" || target.Host == "" || target.User != nil {
+		return resp, u, nil
+	}
+	for seg := range strings.SplitSeq(target.Path, "/") {
+		if seg == "." || seg == ".." {
+			return resp, u, nil
+		}
+	}
+	basePath := target.Scheme + "://" + target.Host + target.EscapedPath()
+	var matched string
+	for _, pfx := range c.redirects[repo] {
+		if strings.HasPrefix(basePath, pfx) && len(pfx) > len(matched) {
+			matched = pfx
+		}
+	}
+	if matched == "" {
+		return resp, u, nil
+	}
+	fetchURL := target
+	if mapped, ok := c.origins[repo][matched]; ok {
+		rel := strings.TrimPrefix(basePath, matched)
+		// Parse as a rooted path so a colon in the first segment (as proxy.golang.org's
+		// GCS object names contain, e.g. "...-github.com:aws:aws-sdk-go-v1.55.8.zip") is
+		// not rejected by url.Parse as a scheme separator.
+		ref, err := url.Parse("/" + rel)
+		if err != nil || rel == "" || strings.HasPrefix(rel, "/") || ref.RawQuery != "" || ref.ForceQuery || strings.Contains(rel, "#") {
+			return resp, u, nil
+		}
+		for seg := range strings.SplitSeq(ref.Path, "/") {
+			if seg == "." || seg == ".." {
+				return resp, u, nil
+			}
+		}
+		rewritten := mapped.JoinPath(strings.TrimPrefix(ref.EscapedPath(), "/"))
+		rewritten.RawQuery = target.RawQuery
+		fetchURL = rewritten
+	}
+	resp.Body.Close()
+	resp, err = c.get(ctx, fetchURL, nil, "", "")
+	if err != nil {
+		// Never leak a signed query string from fetchURL.
+		return nil, fetchURL, fmt.Errorf("GET %s: redirect fetch failed", safeURL(fetchURL))
+	}
+	return resp, fetchURL, nil
+}
+
+// safeURL returns u without credentials, query parameters, or fragments, so signed URLs
+// never appear in logs or errors.
+func safeURL(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	cp := *u
+	cp.RawQuery = ""
+	cp.ForceQuery = false
+	cp.Fragment = ""
+	cp.RawFragment = ""
+	return cp.Redacted()
+}
+
+func checkIntegritySpec(want core.Integrity) error {
+	var size int
+	switch want.Algorithm {
+	case core.SHA1:
+		size = sha1.Size
+	case core.SHA256:
+		size = sha256.Size
+	case core.SHA512:
+		size = sha512.Size
+	case core.HashNone:
+		return errors.New("the metadata publishes no checksum")
+	default:
+		return fmt.Errorf("unknown hash algorithm %d", want.Algorithm)
+	}
+	if len(want.Digest) != size {
+		return fmt.Errorf("expected digest has %d bytes, not %d", len(want.Digest), size)
+	}
+	return nil
 }
 
 func hasher(want core.Integrity) (hash.Hash, error) {
@@ -392,21 +562,25 @@ func (c *Cache) get(ctx context.Context, u *url.URL, h map[string][]string, etag
 }
 
 // statusErr maps every status but 200 to ErrNotFound or ErrUpstream. An upstream URL may hold
-// credentials, and errors are logged, so every error quotes u.Redacted().
+// credentials or signed query parameters, and errors are logged, so every error quotes safeURL(u).
 func statusErr(resp *http.Response, u *url.URL) error {
 	switch resp.StatusCode {
 	case http.StatusOK:
 		return nil
 	case http.StatusNotFound, http.StatusGone:
-		return fmt.Errorf("%w: GET %s: %s", ErrNotFound, u.Redacted(), resp.Status)
+		return fmt.Errorf("%w: GET %s: %s", ErrNotFound, safeURL(u), resp.Status)
 	}
-	return fmt.Errorf("%w: GET %s: %s", ErrUpstream, u.Redacted(), resp.Status)
+	return fmt.Errorf("%w: GET %s: %s", ErrUpstream, safeURL(u), resp.Status)
 }
 
 // copyArtifact stages at most limit bytes. Count one extra byte, if present,
 // to distinguish an exact fit from a longer stream without staging the excess.
 func copyArtifact(dst io.Writer, src io.Reader, limit int64) (int64, error) {
-	n, err := copyBody(dst, io.LimitReader(src, limit))
+	return copyArtifactSized(dst, src, limit, -1)
+}
+
+func copyArtifactSized(dst io.Writer, src io.Reader, limit, sizeHint int64) (int64, error) {
+	n, err := copyBodySized(dst, io.LimitReader(src, limit), sizeHint)
 	if err != nil || n < limit {
 		return n, err
 	}
@@ -417,10 +591,47 @@ func copyArtifact(dst io.Writer, src io.Reader, limit int64) (int64, error) {
 	return n + extra, err
 }
 
-// copyBody copies an upstream body through a 256 KiB buffer. Against io.Copy's 32 KiB, it took
-// the copy, hash and write of a 45 MB tarball from 88 ms to 69 ms on the development Mac.
-func copyBody(dst io.Writer, src io.Reader) (int64, error) {
-	return io.CopyBuffer(dst, src, make([]byte, 256<<10))
+// copyBodySized copies an upstream body through a size-tiered pooled buffer so
+// large tarballs keep 256 KiB throughput while concurrent small fetches avoid
+// pinning 256 KiB buffers per goroutine.
+const (
+	copyBodySmallSize = 16 << 10
+	copyBodyMedSize   = 64 << 10
+	copyBodyBufSize   = 256 << 10
+)
+
+var (
+	copySmallBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, copyBodySmallSize)
+			return &b
+		},
+	}
+	copyMedBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, copyBodyMedSize)
+			return &b
+		},
+	}
+	copyBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, copyBodyBufSize)
+			return &b
+		},
+	}
+)
+
+func copyBodySized(dst io.Writer, src io.Reader, sizeHint int64) (int64, error) {
+	pool := &copyBufPool
+	switch {
+	case sizeHint >= 0 && sizeHint <= copyBodySmallSize:
+		pool = &copySmallBufPool
+	case sizeHint > copyBodySmallSize && sizeHint <= copyBodyBufSize:
+		pool = &copyMedBufPool
+	}
+	p := pool.Get().(*[]byte)
+	defer pool.Put(p)
+	return io.CopyBuffer(dst, src, *p)
 }
 
 // WaitIdle drains detached fetches after all callers have stopped.

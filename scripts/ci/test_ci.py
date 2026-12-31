@@ -116,6 +116,24 @@ class PathClassificationTests(unittest.TestCase):
         self.assertFalse(res["need_desktop"])
         self.assertFalse(res["need_image_pr"])
 
+    def test_severity_probe_and_load_runner_run_without_main_go(self) -> None:
+        for rel, key in (
+            ("scripts/severity-probe/main.go", "need_severity_probe"),
+            ("scripts/load-runner/main.go", "need_load_runner"),
+        ):
+            res = plan.classify_paths(
+                [rel],
+                event_name="pull_request",
+                force_full=False,
+                repo_root=REPO_ROOT,
+            )
+            self.assertTrue(res["need_go"], rel)
+            self.assertTrue(res[key], rel)
+            self.assertFalse(res["need_main_go"], rel)
+            self.assertFalse(res["go_full"], rel)
+            self.assertFalse(res["need_desktop"], rel)
+            self.assertFalse(res["need_image_pr"], rel)
+
     def test_backend_go_change_skips_ui_desktop_and_pr_image(self) -> None:
         res = plan.classify_paths(
             ["internal/policy/decide.go", "internal/vercmp/npm.go"],

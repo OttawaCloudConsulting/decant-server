@@ -81,6 +81,9 @@ func runFixtures(args []string) error {
 		_, err := runMavenFixtures(of.oracle(), cmp.Or(*out, "internal/vercmp/testdata/maven-order.json"))
 		return err
 	}
+	if eco == core.Go {
+		return runGoFixtures(of.oracle(), cmp.Or(*out, "internal/vercmp/testdata/go-order.json"))
+	}
 	if eco == core.PyPI {
 		return runPEP440Fixtures(of.oracle(), cmp.Or(*dir, "data/packaging-fixtures"), cmp.Or(*out, "internal/vercmp/testdata/pep440-order.json"))
 	}

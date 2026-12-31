@@ -415,7 +415,7 @@ func TestCheckOwnAndRepositories(t *testing.T) {
 	f.findings.byPackage = map[string][]core.Finding{"lodash@4.17.20": {finding("GHSA-high", core.Vulnerability, core.SeverityHigh)}}
 	sbom := []byte(`{"bomFormat":"CycloneDX","components":[
 		{"purl":"pkg:npm/lodash@4.17.20"},{"purl":"pkg:pypi/Typing_Extensions@4.12.2"},{"purl":"pkg:nuget/Newtonsoft.Json@13.0.1"},
-		{"purl":"pkg:golang/github.com/o/x@v1.0.0"},{"purl":"pkg:pypi/caf%C3%A9@1.0"}]}`)
+		{"purl":"pkg:golang/github.com/o/x@v1.0.0"},{"purl":"pkg:generic/x@1.0.0"},{"purl":"pkg:pypi/caf%C3%A9@1.0"}]}`)
 
 	v := f.viewOK("POST", "/api/v1/check?format=cyclonedx&account=ci-a&repository=pypi-a", sbom, dev)
 	if v.Account != "dave" {
@@ -432,7 +432,8 @@ func TestCheckOwnAndRepositories(t *testing.T) {
 	for entry, want := range map[string]string{
 		"pkg:npm/lodash@4.17.20":           "no repository= names a npm repository",
 		"pkg:nuget/Newtonsoft.Json@13.0.1": "no repository= names a nuget repository",
-		"pkg:golang/github.com/o/x@v1.0.0": "pkg:golang is not an ecosystem that decant checks",
+		"pkg:golang/github.com/o/x@v1.0.0": "no repository= names a go repository",
+		"pkg:generic/x@1.0.0":              "pkg:generic is not an ecosystem that decant checks",
 		"pkg:pypi/caf%C3%A9@1.0":           `pypi name "café" is not ASCII`,
 	} {
 		if !strings.Contains(reasons[entry], want) {

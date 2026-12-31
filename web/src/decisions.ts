@@ -3,7 +3,7 @@
 import { h, type El } from './tree.ts'
 
 export const ecosystemNames: Readonly<Record<string, string>> = {
-  npm: 'npm', pypi: 'PyPI', maven: 'Maven', nuget: 'NuGet', oci: 'Docker (OCI)', helm: 'Helm',
+  npm: 'npm', pypi: 'PyPI', maven: 'Maven', nuget: 'NuGet', go: 'Go', oci: 'Docker (OCI)', helm: 'Helm',
 }
 
 export interface PackageRef { ecosystem: string; name: string }

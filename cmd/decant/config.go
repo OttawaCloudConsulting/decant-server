@@ -455,6 +455,8 @@ func (c config) limiter() (*ratelimit.Limiter, error) {
 	return ratelimit.New(c.limits())
 }
 
+const goProxyRedirectOrigin = "https://storage.googleapis.com/proxy-golang-org-prod/"
+
 func (c config) cacheRepos() []cache.Repo {
 	repos := make([]cache.Repo, len(c.Repositories))
 	for i, r := range c.Repositories {
@@ -463,7 +465,12 @@ func (c config) cacheRepos() []cache.Repo {
 		for prefix, base := range r.ArtifactOrigins {
 			origins[prefix], _ = url.Parse(base)
 		}
-		repos[i] = cache.Repo{ID: r.ID, Upstream: u, ArtifactOrigins: origins}
+		repo := cache.Repo{ID: r.ID, Upstream: u, ArtifactOrigins: origins}
+		if r.Ecosystem == core.Go {
+			repo.AllowLocalHash = true
+			repo.RedirectOrigins = []string{goProxyRedirectOrigin}
+		}
+		repos[i] = repo
 	}
 	return repos
 }

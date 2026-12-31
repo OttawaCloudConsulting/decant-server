@@ -35,9 +35,11 @@ const (
 	SHA1
 	SHA256
 	SHA512
+	LocalSHA256 // no published checksum; cache computes and records SHA-256 of the first complete copy
 )
 
-// Integrity is an expected digest. Digest holds the raw digest bytes; nil when Algorithm is HashNone.
+// Integrity is an expected digest. Digest holds the raw digest bytes; nil when Algorithm is
+// HashNone, or before cache.Fill computes it for LocalSHA256.
 type Integrity struct {
 	Algorithm HashAlgorithm
 	Digest    []byte

@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-go",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic go advisory for Decant tests",
+  "database_specific": {"severity": "HIGH"},
+  "affected": [{"package": {"ecosystem": "Go", "name": "gopkg.in/yaml.v3"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "3.0.1"}]}]}]
+}

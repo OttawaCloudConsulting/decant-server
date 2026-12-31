@@ -1,6 +1,6 @@
 ---
 name: decant
-description: Use Decant Desktop on this computer for public npm, PyPI, Maven Central, NuGet and Docker Hub downloads when installing dependencies, pulling images or investigating blocked pulls.
+description: Use Decant Desktop on this computer for public npm, PyPI, Maven Central, NuGet, Go modules and Docker Hub downloads when installing dependencies, pulling images or investigating blocked pulls.
 ---
 
 # Use Decant Desktop
@@ -15,6 +15,7 @@ Detect the project's package manager and respect its lockfile, versions and inte
 - **PyPI** — Use the project's Python environment and pass `--index-url http://127.0.0.1:4874/pypi/simple/` to pip. Check for extra indexes that could bypass Decant.
 - **Maven Central** — Use a temporary Maven settings file with a mirror for `central` pointing to `http://127.0.0.1:4874/maven/`. Pass it with `-s`.
 - **NuGet** — In a temporary NuGet configuration, use `http://127.0.0.1:4874/nuget/v3/index.json` in place of nuget.org. Set `allowInsecureConnections="true"` only on this loopback source. Pass the file to `dotnet restore --configfile`.
+- **Go** — Set `GOPROXY=http://127.0.0.1:4874/go/` in the command's environment (for example, `GOPROXY=http://127.0.0.1:4874/go/ go mod download`). Do not use `|direct`, which falls back to the source repository after a refusal. Keep `GOSUMDB` at its default so Go verifies checksums directly against `sum.golang.org`. Leave private modules in `GOPRIVATE` or `GONOPROXY` and note that they bypass Decant.
 - **Docker Hub** — Keep the namespace and tag or digest. For official images add `library/`, as in `docker pull 127.0.0.1:4874/images/library/alpine:3.22`. For other images use `127.0.0.1:4874/images/owner/image:tag`.
 
 ## Check the result

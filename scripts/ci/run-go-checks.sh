@@ -39,11 +39,13 @@ selection=$(python3 scripts/ci/select_go_packages.py \
 
 has_main_go=$(jq -r '.has_main_go' <<<"$selection")
 has_oidc_diff=$(jq -r '.has_oidc_diff' <<<"$selection")
+has_severity_probe=$(jq -r '.has_severity_probe // false' <<<"$selection")
+has_load_runner=$(jq -r '.has_load_runner // false' <<<"$selection")
 full_fallback=$(jq -r '.full_fallback' <<<"$selection")
 total_packages=$(jq -r '.total_packages' <<<"$selection")
 mapfile -t packages < <(jq -r '.packages[]' <<<"$selection")
 
-echo "Go checks: main=$has_main_go oidc_diff=$has_oidc_diff full=$full_fallback pkgs=$total_packages"
+echo "Go checks: main=$has_main_go oidc_diff=$has_oidc_diff severity_probe=$has_severity_probe load_runner=$has_load_runner full=$full_fallback pkgs=$total_packages"
 
 echo "::group::gofmt"
 unformatted="$(gofmt -l .)"
@@ -67,6 +69,18 @@ fi
 if [[ $has_oidc_diff == true ]]; then
     echo "::group::go vet scripts/oidc-diff"
     (cd scripts/oidc-diff && go vet ./...)
+    echo "::endgroup::"
+fi
+
+if [[ $has_severity_probe == true ]]; then
+    echo "::group::go vet and test scripts/severity-probe"
+    (cd scripts/severity-probe && go vet ./... && go test -race ./...)
+    echo "::endgroup::"
+fi
+
+if [[ $has_load_runner == true ]]; then
+    echo "::group::go vet and test scripts/load-runner"
+    (cd scripts/load-runner && go vet ./... && go test -race ./...)
     echo "::endgroup::"
 fi
 
@@ -107,7 +121,7 @@ if [[ $has_main_go == true ]]; then
     echo "::endgroup::"
 fi
 
-if [[ $has_main_go == true || $has_oidc_diff == true ]]; then
+if [[ $has_main_go == true || $has_oidc_diff == true || $has_severity_probe == true || $has_load_runner == true ]]; then
     echo "::group::go-licenses"
     if ! command -v go-licenses >/dev/null 2>&1; then
         go install "github.com/google/go-licenses/v2@${go_licenses_version}"
@@ -117,11 +131,29 @@ if [[ $has_main_go == true || $has_oidc_diff == true ]]; then
             --allowed_licenses="$allowed" \
             --ignore github.com/OttawaCloudConsulting/decant-server
     fi
-    (
-        cd scripts/oidc-diff
-        GOOS=linux GOARCH=amd64 go-licenses check ./... \
-            --allowed_licenses="$allowed" \
-            --ignore github.com/OttawaCloudConsulting/decant-server
-    )
+    if [[ $has_oidc_diff == true ]]; then
+        (
+            cd scripts/oidc-diff
+            GOOS=linux GOARCH=amd64 go-licenses check ./... \
+                --allowed_licenses="$allowed" \
+                --ignore github.com/OttawaCloudConsulting/decant-server
+        )
+    fi
+    if [[ $has_severity_probe == true ]]; then
+        (
+            cd scripts/severity-probe
+            GOOS=linux GOARCH=amd64 go-licenses check ./... \
+                --allowed_licenses="$allowed" \
+                --ignore github.com/OttawaCloudConsulting/decant-server
+        )
+    fi
+    if [[ $has_load_runner == true ]]; then
+        (
+            cd scripts/load-runner
+            GOOS=linux GOARCH=amd64 go-licenses check ./... \
+                --allowed_licenses="$allowed" \
+                --ignore github.com/OttawaCloudConsulting/decant-server
+        )
+    fi
     echo "::endgroup::"
 fi
