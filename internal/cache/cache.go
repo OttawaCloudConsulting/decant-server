@@ -131,7 +131,9 @@ type Cache struct {
 	client         *http.Client
 	ttl            time.Duration
 	repos          map[core.RepoID]*url.URL
+	repoBaseStr    map[core.RepoID]string
 	origins        map[core.RepoID]map[string]*url.URL
+	originList     map[core.RepoID][]string
 	allowLocalHash map[core.RepoID]bool
 	redirects      map[core.RepoID][]string
 	docs           group[adapter.RawDocument]
@@ -151,7 +153,9 @@ func New(ctx context.Context, db *store.DB, cfg Config) (*Cache, error) {
 	c := &Cache{
 		db: db, blobs: cfg.Blobs, client: cfg.Client, ttl: cfg.TTL,
 		repos:          map[core.RepoID]*url.URL{},
+		repoBaseStr:    map[core.RepoID]string{},
 		origins:        map[core.RepoID]map[string]*url.URL{},
+		originList:     map[core.RepoID][]string{},
 		allowLocalHash: map[core.RepoID]bool{},
 		redirects:      map[core.RepoID][]string{},
 	}
@@ -166,10 +170,24 @@ func New(ctx context.Context, db *store.DB, cfg Config) (*Cache, error) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	c.client = &client
 	for _, r := range cfg.Repos {
-		c.repos[r.ID] = dir(r.Upstream)
+		base := dir(r.Upstream)
+		c.repos[r.ID] = base
+		if isCanonicalOriginPrefix(base.String()) {
+			c.repoBaseStr[r.ID] = base.String()
+		}
 		c.origins[r.ID] = map[string]*url.URL{}
+		var fastPfxs []string
 		for _, prefix := range slices.Sorted(maps.Keys(r.ArtifactOrigins)) {
-			c.origins[r.ID][strings.TrimSuffix(prefix, "/")+"/"] = dir(r.ArtifactOrigins[prefix])
+			norm := strings.TrimSuffix(prefix, "/") + "/"
+			c.origins[r.ID][norm] = dir(r.ArtifactOrigins[prefix])
+			if isCanonicalOriginPrefix(norm) {
+				fastPfxs = append(fastPfxs, norm)
+			}
+		}
+		// Sort longest prefix first so the fast path matches the same longest prefix as the loop.
+		slices.SortFunc(fastPfxs, func(a, b string) int { return len(b) - len(a) })
+		if len(fastPfxs) > 0 {
+			c.originList[r.ID] = fastPfxs
 		}
 		if r.AllowLocalHash {
 			c.allowLocalHash[r.ID] = true
@@ -524,6 +542,108 @@ func hasher(want core.Integrity) (hash.Hash, error) {
 		return nil, fmt.Errorf("expected digest has %d bytes, not %d", len(want.Digest), h.Size())
 	}
 	return h, nil
+}
+
+// Upstream returns the configured upstream base URL for repo, or nil if unknown.
+func (c *Cache) Upstream(repo core.RepoID) *url.URL {
+	return c.repos[repo]
+}
+
+func isCanonicalOriginPrefix(pfx string) bool {
+	u, err := url.Parse(pfx)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+		u.User != nil || u.Opaque != "" || u.ForceQuery || u.RawQuery != "" ||
+		strings.Contains(pfx, "#") || u.String() != pfx || !strings.HasSuffix(u.Path, "/") {
+		return false
+	}
+	for seg := range strings.SplitSeq(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// fastValidArtifactRelPath reports whether rel is a clean non-empty relative path guaranteed
+// to pass url.Parse, ResolveReference, and join without percent-escapes, dot segments,
+// empty segments, queries, fragments, or schemes.
+func fastValidArtifactRelPath(rel string) bool {
+	if len(rel) == 0 || rel[0] == '/' {
+		return false
+	}
+	segStart := 0
+	for i := range len(rel) {
+		c := rel[i]
+		if c == '/' {
+			seg := rel[segStart:i]
+			if seg == "" || seg == "." || seg == ".." {
+				return false
+			}
+			segStart = i + 1
+			continue
+		}
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' ||
+			c == '-' || c == '_' || c == '.' || c == '~' || c == '+') {
+			return false
+		}
+	}
+	seg := rel[segStart:]
+	return seg != "" && seg != "." && seg != ".."
+}
+
+// ArtifactSource checks whether raw is an allowed archive URL for repo — either under one of
+// repo's configured artifact_origins (returning the validated absolute URL) or under repo's
+// upstream base URL (returning the validated path relative to upstream). It rejects query
+// strings, fragments, user info, and dot segments.
+func (c *Cache) ArtifactSource(repo core.RepoID, raw string) (string, bool) {
+	base := c.repos[repo]
+	if base == nil || raw == "" {
+		return "", false
+	}
+	// Zero-allocation fast path for canonical URLs under a configured artifact origin or upstream.
+	for _, pfx := range c.originList[repo] {
+		if strings.HasPrefix(raw, pfx) {
+			if fastValidArtifactRelPath(raw[len(pfx):]) {
+				return raw, true
+			}
+			break
+		}
+	}
+	if baseStr := c.repoBaseStr[repo]; baseStr != "" && strings.HasPrefix(raw, baseStr) {
+		rel := raw[len(baseStr):]
+		if fastValidArtifactRelPath(rel) {
+			return rel, true
+		}
+	}
+
+	ref, err := url.Parse(raw)
+	if err != nil || ref.User != nil || ref.Opaque != "" || ref.ForceQuery || ref.RawQuery != "" ||
+		strings.Contains(raw, "#") || ref.Path == "" {
+		return "", false
+	}
+	for seg := range strings.SplitSeq(ref.Path, "/") {
+		if seg == "." || seg == ".." {
+			return "", false
+		}
+	}
+	u := base.ResolveReference(ref)
+	source := u.String()
+	for i := strings.LastIndexByte(source, '/'); i >= 0; i = strings.LastIndexByte(source[:i], '/') {
+		if _, ok := c.origins[repo][source[:i+1]]; ok {
+			if _, err := c.resolveArtifact(repo, source); err == nil {
+				return source, true
+			}
+			return "", false
+		}
+	}
+	relative, ok := strings.CutPrefix(source, base.String())
+	if !ok {
+		return "", false
+	}
+	if _, err := c.resolve(repo, relative); err != nil {
+		return "", false
+	}
+	return relative, true
 }
 
 func (c *Cache) resolve(repo core.RepoID, p string) (*url.URL, error) {

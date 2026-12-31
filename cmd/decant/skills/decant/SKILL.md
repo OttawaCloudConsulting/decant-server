@@ -1,6 +1,6 @@
 ---
 name: decant
-description: Use Decant Desktop on this computer for public npm, PyPI, Maven Central, NuGet, Go modules, RubyGems, Rust crates (Cargo) and Docker Hub downloads when installing dependencies, pulling images or investigating blocked pulls.
+description: Use Decant Desktop on this computer for public npm, PyPI, Maven Central, NuGet, Go modules, RubyGems, Rust crates (Cargo), PHP Composer and Docker Hub downloads when installing dependencies, pulling images or investigating blocked pulls.
 ---
 
 # Use Decant Desktop
@@ -19,6 +19,7 @@ Detect the project's package manager and respect its lockfile, versions and inte
 - **RubyGems** — For Bundler, configure the local mirror with `bundle config set --local mirror.https://rubygems.org http://127.0.0.1:4874/rubygems/` (or run `env 'BUNDLE_MIRROR__HTTPS://RUBYGEMS__ORG/=http://127.0.0.1:4874/rubygems/' bundle install`). For `gem`, pass `--clear-sources --source http://127.0.0.1:4874/rubygems/`. Flag any extra `source`, `git:` or `path:` gems in the `Gemfile`, which bypass Decant.
 - **Rust (Cargo)** — Pass a temporary Cargo configuration with `--config` (or `.cargo/config.toml`) that replaces `crates-io` with `sparse+http://127.0.0.1:4874/cargo/`:
   `[source.crates-io]` `replace-with = "decant"`, `[source.decant]` `registry = "sparse+http://127.0.0.1:4874/cargo/"`. Git dependencies, path dependencies and other `[registries]` entries bypass Decant.
+- **Composer (PHP)** — Use a temporary Composer configuration (or `COMPOSER_HOME` / temporary `composer.json`) that disables `packagist.org` (`"packagist.org": false`), adds a Composer repository pointing at `http://127.0.0.1:4874/composer/`, and sets `"secure-http": false` only for this loopback source. Never put credentials in `composer.json` or commit temporary repository overrides. Check existing `composer.lock` files: a lockfile generated without Decant embeds upstream `dist` URLs directly and bypasses Decant until regenerated through Decant.
 - **Docker Hub** — Keep the namespace and tag or digest. For official images add `library/`, as in `docker pull 127.0.0.1:4874/images/library/alpine:3.22`. For other images use `127.0.0.1:4874/images/owner/image:tag`.
 
 ## Check the result

@@ -101,6 +101,7 @@ wheels = []
 releases = {}
 ruby_info_lines = []
 cargo_lines = []
+composer_versions = []
 for v in versions:
     if client == "npm":
         path = f"/trial/-/trial-{v}.tgz"
@@ -255,6 +256,32 @@ for v in versions:
                 separators=(",", ":"),
             )
         )
+    elif client == "composer":
+        pkg_json = encode({"name": "example/trial", "version": v, "type": "library"})
+        z = zipped(
+            {
+                f"example-trial-{v}/composer.json": pkg_json,
+                f"example-trial-{v}/trial.php": f"<?php const VERSION = {v!r};\n".encode(),
+            }
+        )
+        path = f"/files/example/trial-{v}.zip"
+        files[path] = z
+        ref = hashlib.sha1(f"example/trial-{v}".encode()).hexdigest()
+        shasum = hashlib.sha1(z).hexdigest()
+        composer_versions.append(
+            {
+                "name": "example/trial",
+                "version": v,
+                "version_normalized": f"{v}.0",
+                "type": "library",
+                "dist": {
+                    "type": "zip",
+                    "url": previous + path,
+                    "reference": ref,
+                    "shasum": shasum,
+                },
+            }
+        )
     else:
         registry(v)
 
@@ -289,6 +316,15 @@ files["/versions"] = (
 ).encode()
 files["/config.json"] = encode({"dl": previous + "/files/crates"})
 files["/tr/ia/trial"] = ("\n".join(cargo_lines) + "\n").encode() if cargo_lines else b""
+files["/packages.json"] = encode(
+    {"packages": [], "metadata-url": previous + "/p2/%package%.json"}
+)
+files["/p2/example/trial.json"] = encode(
+    {
+        "minified": "composer/2.0",
+        "packages": {"example/trial": list(reversed(composer_versions))},
+    }
+)
 files["/v2/"] = b"{}"
 
 

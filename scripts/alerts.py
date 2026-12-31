@@ -26,7 +26,16 @@ def totals(sample):
 
 
 def sources(findings, stall_seconds):
-    for name in ("npm", "pypi", "maven", "nuget", "go", "rubygems", "cargo"):
+    for name in (
+        "npm",
+        "pypi",
+        "maven",
+        "nuget",
+        "go",
+        "rubygems",
+        "cargo",
+        "composer",
+    ):
         if name in findings:
             feed = findings[name]
             if not feed["available"] or feed["stale"]:

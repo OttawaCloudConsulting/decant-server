@@ -37,6 +37,9 @@ func newOracle(eco core.Ecosystem, script, python string) oracle {
 	if eco == core.Cargo {
 		return newCargoOracle(script)
 	}
+	if eco == core.Composer {
+		return newComposerOracle(script)
+	}
 	if eco != core.PyPI {
 		if script == "" {
 			script = "scripts/vercmp-crosscheck/oracle.js"
@@ -81,10 +84,12 @@ type oracleResponse struct {
 	Java          string   `json:"java"`
 	Signs         []string `json:"signs"`
 
-	XMod       string `json:"x_mod"`
-	RubyGems   string `json:"rubygems"`
-	Ruby       string `json:"ruby"`
-	RustSemver string `json:"rust_semver"`
+	XMod           string `json:"x_mod"`
+	RubyGems       string `json:"rubygems"`
+	Ruby           string `json:"ruby"`
+	RustSemver     string `json:"rust_semver"`
+	ComposerSemver string `json:"composer_semver"`
+	PHP            string `json:"php"`
 }
 
 func (r oracleResponse) library() string {
@@ -93,6 +98,9 @@ func (r oracleResponse) library() string {
 	}
 	if r.RustSemver != "" {
 		return "Rust semver " + r.RustSemver
+	}
+	if r.ComposerSemver != "" {
+		return "composer/semver " + r.ComposerSemver + " on PHP " + r.PHP
 	}
 	if r.XMod != "" {
 		return "golang.org/x/mod " + r.XMod

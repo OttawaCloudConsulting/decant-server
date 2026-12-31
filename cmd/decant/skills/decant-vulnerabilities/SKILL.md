@@ -11,7 +11,7 @@ Constant: `SCAN_WAIT` = 2 minutes.
 
 ## 1. Collect
 
-**Classify sources first, locally.** Work out where each resolved dependency and image came from before sending anything. Send only entries resolved from the public registries Decant proxies: npm, PyPI, Maven Central, NuGet, Go module proxy, RubyGems, crates.io (Cargo) and Docker Hub. List every git, file, link, workspace, private-registry and unknown-origin entry as "not verified" and never send it. If the project configures another index, repository or source and you cannot tell which one served an entry, its origin is unknown.
+**Classify sources first, locally.** Work out where each resolved dependency and image came from before sending anything. Send only entries resolved from the public registries Decant proxies: npm, PyPI, Maven Central, NuGet, Go module proxy, RubyGems, crates.io (Cargo), Packagist (Composer) and Docker Hub. List every git, file, link, workspace, private-registry and unknown-origin entry as "not verified" and never send it. If the project configures another index, repository or source and you cannot tell which one served an entry, its origin is unknown.
 
 **Current graph.** Get the exact resolved version of every remaining entry and note whether it is direct (declared in the project's manifest), transitive or unknown.
 
@@ -22,6 +22,7 @@ Constant: `SCAN_WAIT` = 2 minutes.
 - **Go** — run `go list -m all` (or `go list -m -json all` to check direct vs indirect and exclude local replace targets and private modules under `GOPRIVATE`). Skip the main module and the Go toolchain itself.
 - **RubyGems** — read `Gemfile.lock` (each `GEM` section whose `remote:` is `https://rubygems.org/` or Decant; exclude `GIT`, `PATH` and private `remote:` sections) or run `bundle list` and compare with the `Gemfile` to mark direct vs transitive gems. Strip any platform suffix (such as `-x86_64-linux-gnu`) from the version.
 - **Rust (Cargo)** — read `Cargo.lock` or run `cargo metadata --locked --format-version 1` and keep only packages whose `source` is `registry+https://github.com/rust-lang/crates.io-index` (skip workspace/path, git and private registry crates).
+- **Composer** — read composer.lock or run `composer show --locked --format=json` (and compare against composer.json to tell direct from transitive dependencies). Exclude path, VCS and private-repository packages and PHP platform requirements (php, `ext-*`, `lib-*`). Keep each version string as Composer records it (including any leading `"v"`).
 - **Docker** — take each image's `sha256:...` digest: its platform manifest, or the multi-architecture index that was pulled through Decant. `docker image inspect --format '{{json .RepoDigests}}' IMAGE` prints it.
 
 Send them as a `versions` list with `POST http://127.0.0.1:4874/-/decant/v1/check` and the header `Content-Type: application/json`:
@@ -36,6 +37,7 @@ Send them as a `versions` list with `POST http://127.0.0.1:4874/-/decant/v1/chec
     {"ecosystem": "go", "name": "example.com/module", "version": "v1.2.3"},
     {"ecosystem": "rubygems", "name": "gem-name", "version": "1.2.3"},
     {"ecosystem": "cargo", "name": "crate-name", "version": "1.2.3"},
+    {"ecosystem": "composer", "name": "vendor/package", "version": "1.2.3"},
     {"ecosystem": "oci", "name": "library/alpine", "digest": "sha256:..."}
   ]
 }
@@ -94,7 +96,7 @@ Check every candidate version through the route. A candidate is usable only if i
 Then handle each finding by its case.
 
 - **a. Direct dependency** — take the lowest usable version at or above the current one within the project's constraints, starting from `fixed_in`. Otherwise use the rollback above. If nothing fits the constraints, including an exact pin, change the constraint minimally (levels 1 and 2: you decide; level 3: offer it).
-- **b. Transitive dependency** — upgrade the parent that pulls it in. Otherwise pin it: npm `overrides`, a pip constraints file, Maven `dependencyManagement`, a direct NuGet `PackageReference` or Central Package Management, `go get module@version` followed by `go mod tidy`, a `Gemfile` constraint followed by `bundle update --conservative <gem>`, or `cargo update -p crate --precise version`.
+- **b. Transitive dependency** — upgrade the parent that pulls it in. Otherwise pin it: npm `overrides`, a pip constraints file, Maven `dependencyManagement`, a direct NuGet `PackageReference` or Central Package Management, `go get module@version` followed by `go mod tidy`, a `Gemfile` constraint followed by `bundle update --conservative <gem>`, `cargo update -p crate --precise version`, or `composer update vendor/package --with-dependencies` (adding a constraint in composer.json when needed).
 - **c. Docker image** — propose a newer tag, pull it through Decant and check its digest. If `scanner` is `"active"` and `data` is `"pending"`, retry for up to `SCAN_WAIT`. Claim remediation only on a complete, clean result.
 - **d. No usable candidate** — at levels 1 and 2, replace the package only if the change is bounded and the build and tests then pass. A broad architectural rewrite needs the user's approval. Otherwise leave the package unchanged and record the residual risk with any mitigation the advisory lists. At level 3, propose replace, remove or accept, and wait.
 - **e. Malware** — warn immediately that its code may already have run, and recommend rotating every secret the environment can reach. Levels 1 and 2 remove or replace it. Level 3 removes it only with consent.

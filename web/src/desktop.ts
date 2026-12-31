@@ -107,6 +107,7 @@ const clients: Record<string, [string, string]> = {
   go: ['Go proxy', ''],
   rubygems: ['RubyGems source', ''],
   cargo: ['Cargo registry', ''],
+  composer: ['Composer repository', ''],
 }
 
 function scannerStatus(state?: string) {

@@ -67,6 +67,8 @@ type ProbeConfig struct {
 	PullToken   string
 	SkipUnrated bool
 	SkipMalware bool
+	SkipDrupal  bool
+	ComposerBin string
 	Rows        map[string]bool
 	Timeout     time.Duration
 	HTTPClient  *http.Client
@@ -185,6 +187,9 @@ func RunProbe(ctx context.Context, eco EcosystemRunner, ins Inspector, cfg Probe
 			continue
 		}
 		if cfg.SkipMalware && row.Malware {
+			continue
+		}
+		if cfg.SkipDrupal && row.NormPackage == "drupal/core" {
 			continue
 		}
 		if len(cfg.Rows) > 0 && !cfg.Rows[strings.ToLower(row.Label)] {

@@ -470,6 +470,9 @@ func (c config) cacheRepos() []cache.Repo {
 			repo.AllowLocalHash = true
 			repo.RedirectOrigins = []string{goProxyRedirectOrigin}
 		}
+		if r.Ecosystem == core.Composer {
+			repo.AllowLocalHash = true
+		}
 		repos[i] = repo
 	}
 	return repos

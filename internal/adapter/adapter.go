@@ -65,10 +65,11 @@ var ErrAllWithheld = errors.New("adapter: all versions withheld")
 
 // PassThroughRenderer is an optional interface for adapters whose Parse returns PassThrough
 // requests and that control headers or transform the cached upstream document (for example,
-// setting Content-Type for Go .info/.mod or rewriting PHP metadata). When an adapter does not
-// implement it, gateway streams the cached bytes directly from the blob store.
+// setting Content-Type for Go .info/.mod or rewriting Composer packages.json). upstream is
+// the repository's configured upstream base URL. When an adapter does not implement it,
+// gateway streams the cached bytes directly from the blob store.
 type PassThroughRenderer interface {
-	RenderPassThrough(req Request, base *url.URL, doc RawDocument) (core.Response, error)
+	RenderPassThrough(req Request, base, upstream *url.URL, doc RawDocument) (core.Response, error)
 }
 
 // PassThroughStreamPolicy is an optional interface for adapters whose PassThrough documents
@@ -139,6 +140,13 @@ type MetadataSource interface {
 	Read(ctx context.Context, ref core.UpstreamRef) (RawDocument, error)
 }
 
+// ArtifactSourceChecker is optionally implemented by MetadataSource values backed by cache,
+// letting an adapter ask whether an archive URL is allowed under the repository's upstream or
+// artifact_origins and obtain the normalized path for Located.Source.Path.
+type ArtifactSourceChecker interface {
+	ArtifactSource(raw string) (string, bool)
+}
+
 type RawDocument struct {
 	Header map[string][]string
 	Body   []byte
@@ -154,7 +162,8 @@ type Refusal struct {
 }
 
 type View struct {
-	Base     *url.URL
-	Withheld func(core.VersionRef) bool
-	Warning  func(core.VersionRef) (text string, ok bool) // for channels such as npm "deprecated"
+	Base           *url.URL
+	Withheld       func(core.VersionRef) bool
+	Warning        func(core.VersionRef) (text string, ok bool) // for channels such as npm "deprecated"
+	ArtifactSource func(raw string) (string, bool)              // optional: checks whether an archive URL is under upstream or artifact_origins
 }

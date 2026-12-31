@@ -1,0 +1,7 @@
+{
+  "id": "GHSA-fixture-composer",
+  "modified": "2025-01-01T00:00:00Z",
+  "summary": "Synthetic Composer advisory for Decant tests",
+  "database_specific": {"severity": "HIGH"},
+  "affected": [{"package": {"ecosystem": "Packagist", "name": "erusev/parsedown"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.7.2"}]}]}]
+}

@@ -321,7 +321,7 @@ func TestAuditRefusals(t *testing.T) {
 		{"a malformed cursor", analyst, "cursor=not-a-cursor", "the cursor does not belong to this filter"},
 		{"an ecosystem without a package", analyst, "ecosystem=npm", "give both or neither"},
 		{"a package without an ecosystem", developer, "package=lodash", "give both or neither"},
-		{"an unknown ecosystem", analyst, "ecosystem=NPM&package=lodash", `ecosystem "NPM" is not one of cargo, go, helm, maven, npm, nuget, oci, pypi, rubygems`},
+		{"an unknown ecosystem", analyst, "ecosystem=NPM&package=lodash", `ecosystem "NPM" is not one of cargo, composer, go, helm, maven, npm, nuget, oci, pypi, rubygems`},
 		{"since not RFC 3339", analyst, "since=yesterday", "since must be an RFC 3339 time"},
 		{"until not RFC 3339", developer, "until=2026-12-10", "until must be an RFC 3339 time"},
 		{"count not a boolean", analyst, "account=dave&count=maybe", "count must be true or false"},

@@ -82,7 +82,7 @@ func coordinate(eco, name, version string) string {
 // Other Desktop tests configure only npm and images. Restore every feed so
 // they never query a closed fixture database for the other ecosystems.
 func preserveFindings(t *testing.T) {
-	for _, eco := range []core.Ecosystem{core.NPM, core.PyPI, core.NuGet, core.Maven, core.Go, core.RubyGems, core.Cargo, core.OCI, core.Helm} {
+	for _, eco := range []core.Ecosystem{core.NPM, core.PyPI, core.NuGet, core.Maven, core.Go, core.RubyGems, core.Cargo, core.Composer, core.OCI, core.Helm} {
 		old := findings.For(eco)
 		t.Cleanup(func() { findings.Register(eco, old) })
 	}
@@ -159,6 +159,7 @@ func testAgentPackages(t *testing.T, gateway string) {
 		{"go", "gopkg.in/yaml.v3", "v3.0.0", "high", "3.0.1"},
 		{"rubygems", "i18n", "0.7.0", "high", "0.8.0"},
 		{"cargo", "generic-array", "0.8.3", "high", "0.14.7"},
+		{"composer", "erusev/parsedown", "1.7.1", "high", "1.7.2"},
 		{"npm", "ms", "2.1.2", "medium", "2.1.3"},
 		{"npm", "fixture-summary", "1.0.0", "medium", ""},
 		{"npm", "is-sorted", "1.0.5", "low", ""},

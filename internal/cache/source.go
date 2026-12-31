@@ -95,6 +95,10 @@ func (c *Cache) ReadMetadata(ctx context.Context, repo core.RepoID, b Budget, re
 	return c.readOne(ctx, repo, ref, b.DocBytes, c.ttl)
 }
 
+func (s *source) ArtifactSource(raw string) (string, bool) {
+	return s.c.ArtifactSource(s.repo, raw)
+}
+
 func (s *source) Read(ctx context.Context, ref core.UpstreamRef) (adapter.RawDocument, error) {
 	if n := s.reads.Add(1); n > int64(s.budget.Docs) {
 		return adapter.RawDocument{}, fmt.Errorf("%w: read %d of %d documents", ErrBudget, n, s.budget.Docs)
@@ -223,6 +227,10 @@ type stored struct {
 	repo   core.RepoID
 	budget Budget
 	reads  atomic.Int64
+}
+
+func (s *stored) ArtifactSource(raw string) (string, bool) {
+	return s.c.ArtifactSource(s.repo, raw)
 }
 
 func (s *stored) Read(ctx context.Context, ref core.UpstreamRef) (adapter.RawDocument, error) {

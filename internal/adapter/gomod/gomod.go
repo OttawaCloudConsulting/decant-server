@@ -175,7 +175,7 @@ func (Adapter) Parse(in core.Inbound) (adapter.Request, error) {
 }
 
 // RenderPassThrough serves .info and .mod documents with their expected Content-Type.
-func (Adapter) RenderPassThrough(req adapter.Request, _ *url.URL, doc adapter.RawDocument) (core.Response, error) {
+func (Adapter) RenderPassThrough(req adapter.Request, _, _ *url.URL, doc adapter.RawDocument) (core.Response, error) {
 	ct := "text/plain; charset=utf-8"
 	if req.Variant == variantInfo {
 		ct = "application/json"

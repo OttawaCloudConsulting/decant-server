@@ -52,6 +52,8 @@ func For(e core.Ecosystem) (Comparer, bool) {
 		return rubyGemsComparer{}, true
 	case core.Cargo:
 		return cargoComparer{}, true
+	case core.Composer:
+		return composerComparer{}, true
 	case core.Helm:
 		return helmComparer{}, true
 	}
@@ -62,7 +64,7 @@ func For(e core.Ecosystem) (Comparer, bool) {
 // and interval pruning agree with linear comparison. Maven's order is not transitive.
 func isTransitive(c Comparer) bool {
 	switch c.(type) {
-	case npmComparer, pypiComparer, nugetComparer, goComparer, rubyGemsComparer, cargoComparer, helmComparer:
+	case npmComparer, pypiComparer, nugetComparer, goComparer, rubyGemsComparer, cargoComparer, composerComparer, helmComparer:
 		return true
 	}
 	return false
@@ -95,6 +97,10 @@ func fastCmp(a, b Version) (int, error) {
 	case *cargoVersion:
 		if vb, ok := b.(*cargoVersion); ok {
 			return compareCargo(va, vb), nil
+		}
+	case *composerVersion:
+		if vb, ok := b.(*composerVersion); ok {
+			return compareComposer(va, vb), nil
 		}
 	}
 	return a.Compare(b)
@@ -608,6 +614,7 @@ type MatcherSet struct {
 	cargoSlotWords   []uint64
 	fallback         []*Matcher
 	rubyTable        *rubyMaskTable
+	composerTable    *composerSweepTable
 }
 
 // NewMatcherSet builds an indexed matcher across matchers. Any nil entry is treated as
@@ -736,6 +743,9 @@ func NewMatcherSet(c Comparer, matchers []*Matcher) *MatcherSet {
 	if _, isCargo := c.(cargoComparer); isCargo && len(ms.broken) == 0 {
 		ms.cargoFast = true
 		ms.buildCargoIndex()
+	}
+	if _, isComposer := c.(composerComparer); isComposer {
+		ms.composerTable = buildComposerSweepTable(ms)
 	}
 	return ms
 }
@@ -1070,6 +1080,13 @@ func (ms *MatcherSet) MatchStringMask(s string) (inMask, openMask uint64, parsed
 			return 0, 0, false
 		}
 		inMask, openMask = ms.matchMask(&cv)
+		return inMask, openMask, true
+	case composerComparer:
+		var cv composerVersion
+		if !parseComposerInto(s, &cv) {
+			return 0, 0, false
+		}
+		inMask, openMask = ms.matchMaskComposer(&cv)
 		return inMask, openMask, true
 	default:
 		pv, err := ms.c.Parse(s)
@@ -1745,6 +1762,13 @@ func (ms *MatcherSet) MatchStringWords(s string, inWords, openWords []uint64) (p
 			return false
 		}
 		ms.matchWords(&cv, inWords, openWords)
+		return true
+	case composerComparer:
+		var cv composerVersion
+		if !parseComposerInto(s, &cv) {
+			return false
+		}
+		ms.matchWordsComposer(&cv, inWords, openWords)
 		return true
 	default:
 		pv, err := ms.c.Parse(s)
@@ -2517,6 +2541,17 @@ func (ms *MatcherSet) MatchString(s string, out []uint8) (parsed bool) {
 		}
 		ms.Match(&cv, out)
 		return true
+	case composerComparer:
+		var cv composerVersion
+		if !parseComposerInto(s, &cv) {
+			return false
+		}
+		if ms.fallback == nil {
+			ms.matchComposer(&cv, out)
+		} else {
+			ms.matchComposerFallback(cv, out)
+		}
+		return true
 	default:
 		pv, err := ms.c.Parse(s)
 		if err != nil {
@@ -2527,12 +2562,22 @@ func (ms *MatcherSet) MatchString(s string, out []uint8) (parsed bool) {
 	}
 }
 
+func (ms *MatcherSet) matchComposerFallback(cv composerVersion, out []uint8) {
+	ms.Match(&cv, out)
+}
+
 // Match fills out[0:n] with SetOut, SetIn, or SetOpen for parsed version v.
 // out must have length at least n.
 func (ms *MatcherSet) Match(v Version, out []uint8) {
 	if ms.cargoFast {
 		if cv, ok := v.(*cargoVersion); ok {
 			ms.matchCargo(&cv.key, out)
+			return
+		}
+	}
+	if ms.fallback == nil {
+		if cv, ok := v.(*composerVersion); ok {
+			ms.matchComposer(cv, out)
 			return
 		}
 	}
