@@ -574,6 +574,27 @@ func TestPasswordHash(t *testing.T) {
 	}
 }
 
+// TestDummyHash checks that the startup dummy PHC string has the same argon2id parameters and
+// salt/key lengths as a real hash, so checking a nonexistent user runs the full derivation.
+func TestDummyHash(t *testing.T) {
+	dummy := dummyHash()
+	parts := strings.Split(dummy, "$")
+	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != "v=19" || parts[3] != "m=19456,t=2,p=1" {
+		t.Fatalf("dummyHash %q does not match expected PHC prefix", dummy)
+	}
+	salt, err := b64.DecodeString(parts[4])
+	if err != nil || len(salt) != 16 {
+		t.Fatalf("dummyHash salt: len=%d err=%v, want 16", len(salt), err)
+	}
+	key, err := b64.DecodeString(parts[5])
+	if err != nil || len(key) != 32 {
+		t.Fatalf("dummyHash key: len=%d err=%v, want 32", len(key), err)
+	}
+	if passwordHasher.check(dummy, rand.Text()) {
+		t.Fatal("dummyHash unexpectedly matched a random password")
+	}
+}
+
 // TestUpgradeFromP39Database runs migration 4 over a database with a person that the previous
 // migrations wrote. The person keeps their roles, is not locked, and signs in once an
 // administrator sets a password.
