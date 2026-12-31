@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -432,7 +433,10 @@ func (idx *infoIndex) platformMatches(e *infoEntry, wantPlat string, hasDash boo
 // It never forwards upstream ETag, Digest, or Repr-Digest headers.
 func (idx *infoIndex) Render(view adapter.View) (core.Response, error) {
 	withheld := view.Withheld
-	if withheld == nil || len(idx.versions) == 0 {
+	if withheld == nil {
+		return core.Response{}, errors.New("rubygems: Render needs View.Withheld")
+	}
+	if len(idx.versions) == 0 {
 		return idx.renderAll(), nil
 	}
 

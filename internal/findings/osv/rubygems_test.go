@@ -5,6 +5,7 @@ package osv
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -130,41 +131,107 @@ func TestRubyGemsOSVLookupAndCaseSensitivity(t *testing.T) {
 	}
 }
 
+// TestBulkAndPollStoreIdenticalSets checks that the bulk-load parser, the poll parser and the
+// reflection fallback agree on what is stored. An ecosystem that normalizes bounds belongs here
+// with a short bound, because a parser that skips the normalizer stores one its comparer rejects.
+func TestBulkAndPollStoreIdenticalSets(t *testing.T) {
+	const events = `{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":%[1]q},{"introduced":%[1]q},{"last_affected":%[1]q}]}`
+	for _, tc := range []struct {
+		dir, pkg, bound, stored string
+		affected                string // replaces the default affected entry
+		slow                    bool   // the bulk parser hands the record to the fallback
+	}{
+		{dir: "Go", pkg: "example.com/a", bound: "1.2", stored: "1.2.0"},
+		{dir: "Go", pkg: "example.com/a", bound: "v1", stored: "v1.0.0"},
+		{dir: "Go", pkg: "example.com/a", bound: "2.10-rc2", stored: "2.10.0-rc2"},
+		{dir: "Go", pkg: "example.com/a", bound: "1.07", stored: "1.07"},
+		{dir: "RubyGems", pkg: "rexml", bound: "1.2", stored: "1.2"},
+		{dir: "RubyGems", pkg: "rexml", bound: "3.0.0.pre1", stored: "3.0.0.pre1"},
+		{dir: "npm", pkg: "left-pad", bound: "1.2", stored: "1.2"},
+		{dir: "PyPI", pkg: "requests", bound: "1.2", stored: "1.2"},
+		{dir: "NuGet", pkg: "newtonsoft.json", bound: "1.2", stored: "1.2"},
+		{dir: "Maven", pkg: "org.example:a", bound: "1.2", stored: "1.2"},
+		{
+			dir: "RubyGems", pkg: "rexml", stored: "3.3.9",
+			affected: `{"package":{"ecosystem":"npm","name":"other"},"versions":["9.9.9"]},` +
+				`{"package":{"ecosystem":"RubyGems","name":"rexml"},"versions":["3.0.0","3.0.1"],"ranges":[{"type":"GIT","events":[{"introduced":"abc"}]}]},` +
+				`{"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"3.3.9"}]}],"package":{"ecosystem":"RubyGems","name":"rexml"}}`,
+		},
+		{
+			dir: "Go", pkg: "example.com/a", stored: "1.2.0", slow: true,
+			affected: `{"package":{"ecosystem":"Go","name":"example.com/a"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1\u002e2"}]}]}`,
+		},
+	} {
+		t.Run(tc.dir+"/"+tc.bound+"->"+tc.stored, func(t *testing.T) {
+			affected := tc.affected
+			if affected == "" {
+				affected = fmt.Sprintf(`{"package":{"ecosystem":%q,"name":%q},"versions":["0.1"],"ranges":[%s]}`, tc.dir, tc.pkg, fmt.Sprintf(events, tc.bound))
+			}
+			raw := []byte(`{"id":"GHSA-x","modified":"2026-01-02T03:04:05Z","summary":"Escaped \"summary\" <x>",` +
+				`"aliases":["CVE-2026-0001"],"database_specific":{"severity":"HIGH"},"affected":[` + affected + `]}`)
+
+			p := newRecordParser()
+			if _, ok := p.parseEncodedStream(raw, "GHSA-x", tc.dir); ok == tc.slow {
+				t.Fatalf("bulk parser took the record = %v, want %v", ok, !tc.slow)
+			}
+			want := parseRecordFallback(raw, "GHSA-x", tc.dir)
+			if want.defect != "" {
+				t.Fatalf("defect: %s", want.defect)
+			}
+			if got := p.parse(raw, "GHSA-x", tc.dir); !reflect.DeepEqual(got, want) {
+				t.Errorf("poll parser:\n got  %+v\n want %+v", got, want)
+			}
+			wantStored := p.encodeRecord(want)
+			if got := p.parseEncoded(raw, "GHSA-x", tc.dir); !reflect.DeepEqual(got, wantStored) {
+				t.Errorf("bulk parser:\n got  %+v\n want %+v", got, wantStored)
+			}
+			if len(wantStored.affected) != 1 || wantStored.affected[0].pkg != tc.pkg {
+				t.Fatalf("affected = %+v", wantStored.affected)
+			}
+			if set := wantStored.affected[0].versionsJSON; !strings.Contains(set, `"fixed":"`+tc.stored+`"`) {
+				t.Errorf("stored set %s has no fixed bound %q", set, tc.stored)
+			}
+		})
+	}
+}
+
 func TestRubyGemsParseRecordStreamMatchesFallback(t *testing.T) {
-	if zipPath := os.Getenv("DECANT_RUBYGEMS_OSV_ZIP"); zipPath != "" {
-		zr, err := zip.OpenReader(zipPath)
+	zipPath := os.Getenv("DECANT_RUBYGEMS_OSV_ZIP")
+	if zipPath == "" {
+		t.Skip("DECANT_RUBYGEMS_OSV_ZIP is not set")
+	}
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	p := newRecordParser()
+	var checked int
+	for _, zf := range zr.File {
+		id, ok := strings.CutSuffix(zf.Name, ".json")
+		if !ok || strings.Contains(id, "/") {
+			continue
+		}
+		rc, err := zf.Open()
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer zr.Close()
-		p := newRecordParser()
-		var checked int
-		for _, zf := range zr.File {
-			id, ok := strings.CutSuffix(zf.Name, ".json")
-			if !ok || strings.Contains(id, "/") {
-				continue
-			}
-			rc, err := zf.Open()
-			if err != nil {
-				t.Fatal(err)
-			}
-			b, err := io.ReadAll(rc)
-			rc.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := p.parse(b, id, "RubyGems")
-			want := parseRecordFallback(b, id, "RubyGems")
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("mismatch on real RubyGems OSV record %s:\n got  %+v\n want %+v", id, got, want)
-			}
-			gotEnc := p.parseEncoded(b, id, "RubyGems")
-			wantEnc := p.encodeRecord(want)
-			if !reflect.DeepEqual(gotEnc, wantEnc) {
-				t.Fatalf("parseEncoded mismatch on real RubyGems OSV record %s:\n got  %+v\n want %+v", id, gotEnc, wantEnc)
-			}
-			checked++
+		b, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
 		}
-		t.Logf("verified exact parse equivalence across %d real RubyGems OSV records", checked)
+		got := p.parse(b, id, "RubyGems")
+		want := parseRecordFallback(b, id, "RubyGems")
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("mismatch on real RubyGems OSV record %s:\n got  %+v\n want %+v", id, got, want)
+		}
+		gotEnc := p.parseEncoded(b, id, "RubyGems")
+		wantEnc := p.encodeRecord(want)
+		if !reflect.DeepEqual(gotEnc, wantEnc) {
+			t.Fatalf("parseEncoded mismatch on real RubyGems OSV record %s:\n got  %+v\n want %+v", id, gotEnc, wantEnc)
+		}
+		checked++
 	}
+	t.Logf("verified exact parse equivalence across %d real RubyGems OSV records", checked)
 }

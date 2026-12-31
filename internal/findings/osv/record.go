@@ -849,14 +849,7 @@ func (p *recordParser) parseEncodedEventsArray(dec *jsontext.Decoder, eco core.E
 			openHasIntro = false
 			if !isNull && len(valRaw) > 2 && !(len(valRaw) == 3 && valRaw[1] == '0') {
 				p.evBuf = append(p.evBuf, `"introduced":`...)
-				if eco == core.Go {
-					padded := padGoBound(string(valRaw[1 : len(valRaw)-1]))
-					p.evBuf = append(p.evBuf, '"')
-					p.evBuf = append(p.evBuf, padded...)
-					p.evBuf = append(p.evBuf, '"')
-				} else {
-					p.evBuf = append(p.evBuf, valRaw...)
-				}
+				p.evBuf = appendRawBound(p.evBuf, eco, valRaw)
 				openHasIntro = true
 			}
 		case (evKind == evFixed || evKind == evLast) && hasOpen:
@@ -869,14 +862,7 @@ func (p *recordParser) parseEncodedEventsArray(dec *jsontext.Decoder, eco core.E
 				} else {
 					p.evBuf = append(p.evBuf, `"last_affected":`...)
 				}
-				if eco == core.Go {
-					padded := padGoBound(string(valRaw[1 : len(valRaw)-1]))
-					p.evBuf = append(p.evBuf, '"')
-					p.evBuf = append(p.evBuf, padded...)
-					p.evBuf = append(p.evBuf, '"')
-				} else {
-					p.evBuf = append(p.evBuf, valRaw...)
-				}
+				p.evBuf = appendRawBound(p.evBuf, eco, valRaw)
 			}
 			p.evBuf = append(p.evBuf, '}')
 			hasOpen = false
@@ -1616,22 +1602,18 @@ func parseEventsArray(dec *jsontext.Decoder, eco core.Ecosystem) ([]core.Version
 		case evKind == evIntro && !hasOpen:
 			if val == "0" {
 				val = ""
-			} else if eco == core.Go {
-				val = padGoBound(val)
+			} else {
+				val = normalizeBound(eco, val)
 			}
 			open = core.VersionRange{Introduced: val}
 			hasOpen = true
 		case evKind == evFixed && hasOpen:
-			if eco == core.Go {
-				val = padGoBound(val)
-			}
+			val = normalizeBound(eco, val)
 			open.Fixed = val
 			out = append(out, open)
 			hasOpen = false
 		case evKind == evLast && hasOpen:
-			if eco == core.Go {
-				val = padGoBound(val)
-			}
+			val = normalizeBound(eco, val)
 			open.LastAffected = val
 			out = append(out, open)
 			hasOpen = false
@@ -1709,12 +1691,10 @@ func parseRecordFallback(b []byte, id, dir string) record {
 			if err != nil {
 				return defective(b, id, dir, modified, err.Error())
 			}
-			if eco == core.Go {
-				for i := range ranges {
-					ranges[i].Introduced = padGoBound(ranges[i].Introduced)
-					ranges[i].Fixed = padGoBound(ranges[i].Fixed)
-					ranges[i].LastAffected = padGoBound(ranges[i].LastAffected)
-				}
+			for i := range ranges {
+				ranges[i].Introduced = normalizeBound(eco, ranges[i].Introduced)
+				ranges[i].Fixed = normalizeBound(eco, ranges[i].Fixed)
+				ranges[i].LastAffected = normalizeBound(eco, ranges[i].LastAffected)
 			}
 			set.Ranges = append(set.Ranges, ranges...)
 		}
@@ -1765,6 +1745,38 @@ func pairEvents(events []map[string]string) ([]core.VersionRange, error) {
 		out = append(out, *open)
 	}
 	return out, nil
+}
+
+// boundNormalizer returns how eco's range bounds are rewritten before they are stored, or nil
+// when they are stored as published. Every parser goes through it (via normalizeBound or
+// appendRawBound), so a record is stored the same way by a bulk load and by a poll.
+func boundNormalizer(eco core.Ecosystem) func(string) string {
+	switch eco {
+	case core.Go:
+		return padGoBound
+	}
+	return nil
+}
+
+// normalizeBound returns the stored form of a range bound. OSV's "0" lower bound must already
+// be turned into an empty string.
+func normalizeBound(eco core.Ecosystem, s string) string {
+	if f := boundNormalizer(eco); f != nil {
+		return f(s)
+	}
+	return s
+}
+
+// appendRawBound appends the stored form of raw, a JSON string token that isSafeRawJSONString
+// accepts. It allocates only for an ecosystem with a normalizer.
+func appendRawBound(dst []byte, eco core.Ecosystem, raw []byte) []byte {
+	f := boundNormalizer(eco)
+	if f == nil {
+		return append(dst, raw...)
+	}
+	dst = append(dst, '"')
+	dst = append(dst, f(string(raw[1:len(raw)-1]))...)
+	return append(dst, '"')
 }
 
 // padGoBound pads a short Go range bound's numeric core with zeros to three components

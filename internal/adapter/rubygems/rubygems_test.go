@@ -372,6 +372,10 @@ func TestRenderByteIdenticalAndDeterministic(t *testing.T) {
 				sets = append(sets, namedSet{name: "rand-" + string(rune('a'+k)), drop: m})
 			}
 
+			if _, err := idx.Render(adapter.View{Base: base}); err == nil {
+				t.Error("Render without View.Withheld served the index unfiltered")
+			}
+
 			for _, ns := range sets {
 				view := adapter.View{Base: base, Withheld: func(v core.VersionRef) bool { return ns.drop[v] }}
 				r1, err := idx.Render(view)
