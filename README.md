@@ -73,7 +73,7 @@ Package boundaries and request handling are documented in the [engineering notes
 
 ### Decant Desktop
 
-Decant Desktop is packaged with a platform-specific script for each operating system. Passing a release tag such as `v0.15.0` to any of these scripts stamps that version into the build. Leaving the tag out creates a development build that offers every published release as an update.
+Decant Desktop is packaged with a platform-specific script for each operating system. Passing a release tag such as `v0.15.0` to any of these scripts stamps that version into the build. Leaving the tag out creates a development build that treats the latest eligible stable release (excluding drafts and prereleases, and requiring matching platform assets on self-updating platforms) as newer; on Windows, Decant does not update itself.
 
 #### macOS
 
