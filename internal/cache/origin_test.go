@@ -246,3 +246,48 @@ func TestFillRefusesOriginRedirects(t *testing.T) {
 		t.Errorf("a redirected file was stored: %d rows", n)
 	}
 }
+
+func TestFillAcceptsFullURLUnderUpstream(t *testing.T) {
+	f := newFixture(t, 0)
+	// No artifact_origins configured: full URLs under the repository's upstream are accepted
+	// for artifact Fill, while URLs outside upstream or with traversal are refused.
+	body, at := wheel(t, f.fakeServer, "crates/h2/0.4.16/download", f.srv.URL+"/crates/h2/0.4.16/download")
+	c := f.openConfig(t, cache.Config{
+		Repos: []cache.Repo{{ID: repo, Upstream: parseURL(t, f.srv.URL)}},
+	})
+	ctx := context.Background()
+
+	e, err := c.Fill(ctx, repo, "h2/0.4.16", at)
+	if err != nil {
+		t.Fatalf("Fill full URL under upstream: %v", err)
+	}
+	r, err := c.Open(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	r.Close()
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("Open served %d bytes (err %v), want %d", len(got), err, len(body))
+	}
+
+	// Metadata Read must still refuse full URLs under upstream.
+	if _, err := c.Source(repo, cache.DefaultBudget).Read(ctx, core.UpstreamRef{Path: f.srv.URL + "/2/h2"}); err == nil {
+		t.Error("Metadata Read accepted full URL under upstream, want error")
+	}
+
+	// Path traversal, query, fragment, and sibling host/path prefixes must still be refused.
+	for _, bad := range []string{
+		f.srv.URL + "/../secret",
+		f.srv.URL + "/%2e%2e/secret",
+		f.srv.URL + "/crates/h2/0.4.16/download?x=1",
+		f.srv.URL + "/crates/h2/0.4.16/download#frag",
+		f.srv.URL + "//evil.example/a.crate",
+		"https://evil.example/crates/h2/0.4.16/download",
+	} {
+		at.Source.Path = bad
+		if _, err := c.Fill(ctx, repo, core.ArtifactKey(bad), at); err == nil {
+			t.Errorf("Fill(%q) succeeded, want error", bad)
+		}
+	}
+}

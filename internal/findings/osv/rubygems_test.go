@@ -145,6 +145,10 @@ func TestBulkAndPollStoreIdenticalSets(t *testing.T) {
 		{dir: "Go", pkg: "example.com/a", bound: "v1", stored: "v1.0.0"},
 		{dir: "Go", pkg: "example.com/a", bound: "2.10-rc2", stored: "2.10.0-rc2"},
 		{dir: "Go", pkg: "example.com/a", bound: "1.07", stored: "1.07"},
+		{dir: "crates.io", pkg: "risc0-zkvm", bound: "0.9", stored: "0.9.0"},
+		{dir: "crates.io", pkg: "risc0-zkvm", bound: "1", stored: "1.0.0"},
+		{dir: "crates.io", pkg: "risc0-zkvm", bound: "0.9-rc.1", stored: "0.9.0-rc.1"},
+		{dir: "crates.io", pkg: "risc0-zkvm", bound: "0.09", stored: "0.09"},
 		{dir: "RubyGems", pkg: "rexml", bound: "1.2", stored: "1.2"},
 		{dir: "RubyGems", pkg: "rexml", bound: "3.0.0.pre1", stored: "3.0.0.pre1"},
 		{dir: "npm", pkg: "left-pad", bound: "1.2", stored: "1.2"},
@@ -156,6 +160,10 @@ func TestBulkAndPollStoreIdenticalSets(t *testing.T) {
 			affected: `{"package":{"ecosystem":"npm","name":"other"},"versions":["9.9.9"]},` +
 				`{"package":{"ecosystem":"RubyGems","name":"rexml"},"versions":["3.0.0","3.0.1"],"ranges":[{"type":"GIT","events":[{"introduced":"abc"}]}]},` +
 				`{"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"3.3.9"}]}],"package":{"ecosystem":"RubyGems","name":"rexml"}}`,
+		},
+		{
+			dir: "crates.io", pkg: "remove-dir-all", stored: "0.8.0",
+			affected: `{"package":{"ecosystem":"crates.io","name":"Remove_Dir_All"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0.0.0-0"},{"fixed":"0.8"}]}]}`,
 		},
 		{
 			dir: "Go", pkg: "example.com/a", stored: "1.2.0", slow: true,

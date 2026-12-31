@@ -2,7 +2,7 @@
 
 Decant is a self-hosted package gateway that sits between your package managers or container clients and upstream registries. It caches downloaded artifacts and evaluates each requested version against known vulnerability advisories and your access and security rules before serving it. A built-in web console lets you manage policy, review audit history, and inspect why a request was blocked.
 
-Decant supports eight ecosystems:
+Decant supports nine ecosystems:
 
 - npm
 - Python Package Index (PyPI)
@@ -10,12 +10,13 @@ Decant supports eight ecosystems:
 - NuGet
 - Go modules
 - Ruby gems (RubyGems and Bundler)
+- Rust crates (Cargo)
 - Open Container Initiative (OCI) images
 - Helm charts
 
-Go modules and Ruby gems work in both Decant Desktop (on macOS, Linux, and Windows, at `http://127.0.0.1:4874/go/` and `http://127.0.0.1:4874/rubygems/`) and Decant Server.
+Go modules, Ruby gems, and Rust crates work in both Decant Desktop (on macOS, Linux, and Windows, at `http://127.0.0.1:4874/go/`, `http://127.0.0.1:4874/rubygems/`, and `sparse+http://127.0.0.1:4874/cargo/`) and Decant Server.
 
-When Decant refuses an npm, PyPI, Maven, NuGet, Go module, or Ruby gem request, the error message names the package, module, or gem, the version, the reason for the block, and a request identifier (ID). You can paste that request ID into **Request lookup** in the web console to see the matching advisories and fixed versions. Decant can also leave blocked versions out of package metadata, including the RubyGems compact index, in which case the client reports that no matching version exists and shows no request ID.
+When Decant refuses an npm, PyPI, Maven, NuGet, Go module, Ruby gem, or Rust crate request, the error message names the package, module, gem, or crate, the version, the reason for the block, and a request identifier (ID). You can paste that request ID into **Request lookup** in the web console to see the matching advisories and fixed versions. Decant can also leave blocked versions out of package metadata, including the RubyGems compact index and the Cargo sparse index, in which case the client reports that no matching version exists and shows no request ID.
 
 ## Download
 
@@ -38,7 +39,7 @@ Start Decant Desktop, then run this command inside an npm project that has a loc
 npm ci --registry=http://127.0.0.1:4874/npm/
 ```
 
-For Go modules, Decant Desktop serves the local module proxy at `http://127.0.0.1:4874/go/`. For Ruby gems, it serves a RubyGems source and Bundler mirror at `http://127.0.0.1:4874/rubygems/`.
+For Go modules, Decant Desktop serves the local module proxy at `http://127.0.0.1:4874/go/`. For Ruby gems, it serves a RubyGems source and Bundler mirror at `http://127.0.0.1:4874/rubygems/`. For Rust crates, it serves a Cargo sparse registry at `sparse+http://127.0.0.1:4874/cargo/`; Cargo requires both the `sparse+` prefix and the trailing slash.
 
 When Decant blocks a package, your client receives an error in this form:
 

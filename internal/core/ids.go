@@ -4,7 +4,7 @@ package core
 
 import "strings"
 
-type Ecosystem string // "npm", "pypi", "maven", "nuget", "go", "rubygems", "oci", "helm"
+type Ecosystem string // "npm", "pypi", "maven", "nuget", "go", "rubygems", "cargo", "oci", "helm"
 
 const (
 	NPM      Ecosystem = "npm"
@@ -13,6 +13,7 @@ const (
 	Maven    Ecosystem = "maven"
 	Go       Ecosystem = "go"
 	RubyGems Ecosystem = "rubygems"
+	Cargo    Ecosystem = "cargo"
 	OCI      Ecosystem = "oci"
 	Helm     Ecosystem = "helm"
 )
@@ -32,8 +33,10 @@ type NameRule struct {
 // look-alike ids that malware publishes. A Maven name is group:artifact as written, and
 // case-sensitive. A Go module path is lower-cased for rules, advisories and audit events, while
 // its original spelling is kept for upstream requests and cached file keys. RubyGems names are
-// kept as written: they are case-sensitive, and '-' and '_' differ. Helm chart names follow
-// their lowercase OCI repository name.
+// kept as written: they are case-sensitive, and '-' and '_' differ. A Cargo crate name is
+// lower-cased with '_' turned into '-' for rules, advisories and audit events, while upstream
+// requests keep '-' and '_' as published and .crate downloads keep the index line's exact name.
+// Helm chart names follow their lowercase OCI repository name.
 var NameRules = map[Ecosystem]NameRule{
 	NPM:      {},
 	PyPI:     {Normalize: pep503, ASCII: true},
@@ -41,6 +44,7 @@ var NameRules = map[Ecosystem]NameRule{
 	Maven:    {},
 	Go:       {Normalize: strings.ToLower, ASCII: true},
 	RubyGems: {},
+	Cargo:    {Normalize: cargoName, ASCII: true},
 	OCI:      {ASCII: true},
 	Helm:     {ASCII: true},
 }
@@ -51,6 +55,22 @@ func (e Ecosystem) NormalizeName(name string) string {
 		return n(name)
 	}
 	return name
+}
+
+// cargoName lowers name and turns each '_' into '-'.
+func cargoName(name string) string {
+	needsChange := false
+	for i := range len(name) {
+		c := name[i]
+		if ('A' <= c && c <= 'Z') || c == '_' || c >= 0x80 {
+			needsChange = true
+			break
+		}
+	}
+	if !needsChange {
+		return name
+	}
+	return strings.ReplaceAll(strings.ToLower(name), "_", "-")
 }
 
 // pep503 lowers name and turns each run of '-', '_' and '.' into one '-'.

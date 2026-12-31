@@ -1754,6 +1754,8 @@ func boundNormalizer(eco core.Ecosystem) func(string) string {
 	switch eco {
 	case core.Go:
 		return padGoBound
+	case core.Cargo:
+		return padCargoBound
 	}
 	return nil
 }
@@ -1777,6 +1779,44 @@ func appendRawBound(dst []byte, eco core.Ecosystem, raw []byte) []byte {
 	dst = append(dst, '"')
 	dst = append(dst, f(string(raw[1:len(raw)-1]))...)
 	return append(dst, '"')
+}
+
+// padCargoBound pads a short Cargo range bound's numeric core with zeros to three components
+// (e.g., "0.9" -> "0.9.0", "1" -> "1.0.0", "0.9-rc.1" -> "0.9.0-rc.1").
+// Called after pairEvents turns OSV's "0" into an empty open lower bound.
+// Leading 'v' and malformed numeric parts (such as leading zeros like "0.09") are returned
+// unchanged so vercmp reports them as unparseable rather than guessing.
+func padCargoBound(s string) string {
+	if s == "" {
+		return ""
+	}
+	end := len(s)
+	for i := range len(s) {
+		if s[i] == '-' || s[i] == '+' {
+			end = i
+			break
+		}
+	}
+	num, rest := s[:end], s[end:]
+	dots := strings.Count(num, ".")
+	if dots > 1 {
+		return s
+	}
+	for part := range strings.SplitSeq(num, ".") {
+		if len(part) == 0 || (len(part) > 1 && part[0] == '0') {
+			return s
+		}
+		for i := range len(part) {
+			if part[i] < '0' || part[i] > '9' {
+				return s
+			}
+		}
+	}
+	pad := ".0"
+	if dots == 0 {
+		pad = ".0.0"
+	}
+	return num + pad + rest
 }
 
 // padGoBound pads a short Go range bound's numeric core with zeros to three components

@@ -1,6 +1,6 @@
 ---
 name: decant
-description: Use Decant Desktop on this computer for public npm, PyPI, Maven Central, NuGet, Go modules, RubyGems and Docker Hub downloads when installing dependencies, pulling images or investigating blocked pulls.
+description: Use Decant Desktop on this computer for public npm, PyPI, Maven Central, NuGet, Go modules, RubyGems, Rust crates (Cargo) and Docker Hub downloads when installing dependencies, pulling images or investigating blocked pulls.
 ---
 
 # Use Decant Desktop
@@ -17,6 +17,8 @@ Detect the project's package manager and respect its lockfile, versions and inte
 - **NuGet** — In a temporary NuGet configuration, use `http://127.0.0.1:4874/nuget/v3/index.json` in place of nuget.org. Set `allowInsecureConnections="true"` only on this loopback source. Pass the file to `dotnet restore --configfile`.
 - **Go** — Set `GOPROXY=http://127.0.0.1:4874/go/` in the command's environment (for example, `GOPROXY=http://127.0.0.1:4874/go/ go mod download`). Do not use `|direct`, which falls back to the source repository after a refusal. Keep `GOSUMDB` at its default so Go verifies checksums directly against `sum.golang.org`. Leave private modules in `GOPRIVATE` or `GONOPROXY` and note that they bypass Decant.
 - **RubyGems** — For Bundler, configure the local mirror with `bundle config set --local mirror.https://rubygems.org http://127.0.0.1:4874/rubygems/` (or run `env 'BUNDLE_MIRROR__HTTPS://RUBYGEMS__ORG/=http://127.0.0.1:4874/rubygems/' bundle install`). For `gem`, pass `--clear-sources --source http://127.0.0.1:4874/rubygems/`. Flag any extra `source`, `git:` or `path:` gems in the `Gemfile`, which bypass Decant.
+- **Rust (Cargo)** — Pass a temporary Cargo configuration with `--config` (or `.cargo/config.toml`) that replaces `crates-io` with `sparse+http://127.0.0.1:4874/cargo/`:
+  `[source.crates-io]` `replace-with = "decant"`, `[source.decant]` `registry = "sparse+http://127.0.0.1:4874/cargo/"`. Git dependencies, path dependencies and other `[registries]` entries bypass Decant.
 - **Docker Hub** — Keep the namespace and tag or digest. For official images add `library/`, as in `docker pull 127.0.0.1:4874/images/library/alpine:3.22`. For other images use `127.0.0.1:4874/images/owner/image:tag`.
 
 ## Check the result

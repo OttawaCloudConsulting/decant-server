@@ -28,6 +28,7 @@ var purlTypes = map[string]core.Ecosystem{
 	"nuget":  core.NuGet,
 	"golang": core.Go,
 	"gem":    core.RubyGems,
+	"cargo":  core.Cargo,
 }
 
 // parseCycloneDX reads every component, nested ones included, in document order, by its package

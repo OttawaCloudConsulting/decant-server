@@ -180,3 +180,104 @@ func TestRubyGemsWithheldAtMetadataAndSkipUnrated(t *testing.T) {
 		t.Fatalf("non-crafted rubygems rows = %d, want 4", kept)
 	}
 }
+
+type fakeCargoRunner struct {
+	cargoRunner
+	rows   []Row
+	onPull func(pkg, ver string) (string, int, error)
+	onList func(pkg string) ([]string, string, error)
+}
+
+func (f fakeCargoRunner) Rows() []Row { return f.rows }
+func (f fakeCargoRunner) PullVersion(_ context.Context, _ ProbeConfig, pkg, ver string) (string, int, error) {
+	return f.onPull(pkg, ver)
+}
+func (f fakeCargoRunner) ListVersions(_ context.Context, _ ProbeConfig, pkg string) ([]string, string, error) {
+	return f.onList(pkg)
+}
+
+func TestRunProbeCargoMetadataWithheldAndRawToken(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "desktop.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE audit_event (
+		id TEXT PRIMARY KEY, request_id TEXT, at INTEGER, kind TEXT, consumer_id TEXT,
+		consumer_kind INTEGER, credential_id TEXT, consumer_groups TEXT, source TEXT, actor TEXT,
+		repo TEXT, ecosystem TEXT, package TEXT, version TEXT, effect INTEGER, enforced INTEGER,
+		basis INTEGER, reason TEXT, rule_id TEXT, finding_ids TEXT, top_severity INTEGER,
+		policy_gen INTEGER, findings_gen INTEGER, detail TEXT
+	)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	seq := 0
+	insert := func(reqID, kind, pkg, ver string, eff, enforced int, reason string, findings []string, topSev int, detail string) {
+		mu.Lock()
+		defer mu.Unlock()
+		seq++
+		fJSON, _ := json.Marshal(findings)
+		_, err := db.Exec(`INSERT INTO audit_event VALUES (?, ?, 1, ?, 'anon', 0, '', '[]', '127.0.0.1', '', 'cargo', 'cargo', ?, ?, ?, ?, 1, ?, '', ?, ?, 1, 1, ?)`,
+			"ev-"+string(rune('0'+seq)), reqID, kind, pkg, ver, eff, enforced, reason, string(fJSON), topSev, detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var gotAuth string
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/-/decant/v1/check" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"schema_version":1,"versions":[{"decision":{"version":"0.8.3","effect":"block","enforced":true,"withhold":true,"reason":"severity_high","data":"complete","findings":[{"id":"GHSA-3358-4f7f-p4j4","class":"vulnerability","severity":"high"},{"id":"RUSTSEC-2020-0146","class":"vulnerability","severity":"unrated"}]}}]}`))
+			return
+		}
+		if r.URL.Path == "/cargo/crates/generic-array/0.8.3/download" {
+			gotAuth = r.Header.Get("Authorization")
+			reqID := "req-cargo-high"
+			insert(reqID, "artifact_refused", "generic-array", "0.8.3", 3, 1, "severity_high", []string{"GHSA-3358-4f7f-p4j4", "RUSTSEC-2020-0146"}, 4, "")
+			w.Header().Set("X-Request-Id", reqID)
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte("decant refused generic-array 0.8.3 (severity_high), request ID " + reqID + "\n"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer gw.Close()
+
+	row := cargoRunner{}.Rows()[2] // high: generic-array 0.8.3
+	metaDetail := `{"listed":1,"withheld":1,"passed_through":0,"groups":[{"facts":{"effect":3,"enforced":true,"reason":"severity_high","finding_ids":["GHSA-3358-4f7f-p4j4","RUSTSEC-2020-0146"]},"versions":["0.8.3"]}]}`
+	runner := fakeCargoRunner{
+		rows: []Row{row},
+		onPull: func(pkg, ver string) (string, int, error) {
+			if ver == "0.14.7" {
+				insert("req-clean", "artifact_served", "generic-array", "0.14.7", 1, 1, "no_findings", nil, 0, "")
+				return "", 0, nil
+			}
+			// Cargo resolves from index listing, so withheld pull records metadata_filtered.
+			insert("req-pull-meta", "metadata_filtered", "generic-array", "", 0, 0, "", nil, 0, metaDetail)
+			return "no matching package named generic-array", 101, nil
+		},
+		onList: func(pkg string) ([]string, string, error) {
+			insert("req-list", "metadata_filtered", "generic-array", "", 0, 0, "", nil, 0, metaDetail)
+			return []string{"0.14.7"}, "", nil
+		},
+	}
+
+	ins, err := newDesktopInspector(gw.URL, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ins.Close()
+
+	results := RunProbe(t.Context(), runner, ins, ProbeConfig{GatewayURL: gw.URL, Repo: "cargo", PullToken: "raw-cargo-token"})
+	if len(results) != 1 || !results[0].OK {
+		t.Fatalf("cargo probe failed: %+v", results)
+	}
+	if gotAuth != "raw-cargo-token" {
+		t.Fatalf("Cargo direct Authorization = %q, want raw-cargo-token", gotAuth)
+	}
+}

@@ -534,10 +534,23 @@ func (c *Cache) resolve(repo core.RepoID, p string) (*url.URL, error) {
 	return join(base, p, "the repository's upstream")
 }
 
-func (c *Cache) resolveArtifact(repo core.RepoID, p string) (*url.URL, error) {
+func (c *Cache) resolveOrigin(repo core.RepoID, p string) (*url.URL, bool, error) {
 	for i := strings.LastIndexByte(p, '/'); i >= 0; i = strings.LastIndexByte(p[:i], '/') {
 		if base, ok := c.origins[repo][p[:i+1]]; ok {
-			return join(base, p[i+1:], "the artifact origin "+p[:i+1])
+			u, err := join(base, p[i+1:], "the artifact origin "+p[:i+1])
+			return u, true, err
+		}
+	}
+	return nil, false, nil
+}
+
+func (c *Cache) resolveArtifact(repo core.RepoID, p string) (*url.URL, error) {
+	if u, ok, err := c.resolveOrigin(repo, p); ok {
+		return u, err
+	}
+	if base, ok := c.repos[repo]; ok && base.User == nil && base.RawQuery == "" && !base.ForceQuery && base.Fragment == "" {
+		if rel, ok := strings.CutPrefix(p, base.String()); ok {
+			return join(base, rel, "the repository's upstream")
 		}
 	}
 	return c.resolve(repo, p)

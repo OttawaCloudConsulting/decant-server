@@ -200,3 +200,163 @@ func TestParseGemfileLockAndVerifyRubyVendorCache(t *testing.T) {
 		t.Fatalf("valid vendor/cache failed: pulled=%d err=%v", len(pulled), err)
 	}
 }
+
+func TestCargoRecordReplayAndTwoConfigCopies(t *testing.T) {
+	cratePayload := []byte("remove_dir_all-0.8.0-crate-bytes")
+	sum := sha256.Sum256(cratePayload)
+	cksum := hex.EncodeToString(sum[:])
+	indexLine := `{"name":"remove_dir_all","vers":"0.8.0","deps":[],"cksum":"` + cksum + `","features":{},"yanked":false}` + "\n"
+
+	fileHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/crates/remove_dir_all/0.8.0/download" {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Write(cratePayload)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer fileHost.Close()
+
+	idxHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/config.json":
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"dl":"https://static.crates.io/crates","api":"https://crates.io"}`))
+		case "/re/mo/remove_dir_all":
+			w.Header().Set("Content-Type", "text/plain")
+			w.Write([]byte(indexLine))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer idxHost.Close()
+
+	outDir := t.TempDir()
+	rp := NewCargoRecordingProxy(idxHost.URL, fileHost.URL+"/crates/", outDir)
+	dlRec := httptest.NewServer(rp.DownloadHandler())
+	defer dlRec.Close()
+	rp.dlServerURL = dlRec.URL
+	idxRec := httptest.NewServer(rp.IndexHandler())
+	defer idxRec.Close()
+
+	// Recording proxy rewrites config.json for the recording client while saving original.
+	resp, err := http.Get(idxRec.URL + "/config.json")
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("record config.json: %v", err)
+	}
+	cfgGot, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(cfgGot), dlRec.URL+"/crates") {
+		t.Fatalf("recording config.json = %q, want rewritten dl", cfgGot)
+	}
+	for _, u := range []string{idxRec.URL + "/re/mo/remove_dir_all", dlRec.URL + "/crates/remove_dir_all/0.8.0/download"} {
+		r, err := http.Get(u)
+		if err != nil || r.StatusCode != 200 {
+			t.Fatalf("GET %s: %v", u, err)
+		}
+		io.ReadAll(r.Body)
+		r.Body.Close()
+	}
+	m, err := rp.WriteManifest("x86_64-unknown-linux-gnu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Files) != 2 || len(m.OriginFiles) != 1 || len(m.Artifacts) != 1 {
+		t.Fatalf("manifest = %+v", m)
+	}
+
+	rc, err := StartReplay(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+
+	// Decant's UpstreamServer serves the ORIGINAL config.json pointing to static.crates.io.
+	r1, err := http.Get(rc.UpstreamServer.URL + "/config.json")
+	if err != nil || r1.StatusCode != 200 {
+		t.Fatalf("upstream config.json: %v", err)
+	}
+	b1, _ := io.ReadAll(r1.Body)
+	r1.Body.Close()
+	if !strings.Contains(string(b1), "https://static.crates.io/crates") {
+		t.Fatalf("upstream config.json = %q, want original static.crates.io dl", b1)
+	}
+
+	// DirectServer serves the REWRITTEN config.json pointing to rc.ArtifactServer.
+	r2, err := http.Get(rc.DirectServer.URL + "/config.json")
+	if err != nil || r2.StatusCode != 200 {
+		t.Fatalf("direct config.json: %v", err)
+	}
+	b2, _ := io.ReadAll(r2.Body)
+	r2.Body.Close()
+	if !strings.Contains(string(b2), rc.ArtifactServer.URL+"/crates") {
+		t.Fatalf("direct config.json = %q, want ArtifactServer dl", b2)
+	}
+
+	// Verify Cargo cache and normalized audit event verification.
+	cargoHome := t.TempDir()
+	if err := verifyCargoCache(cargoHome, m.Artifacts); err == nil {
+		t.Fatal("expected error for missing cached .crate")
+	}
+	cratePath := filepath.Join(cargoHome, "registry", "cache", "test-idx", "remove_dir_all-0.8.0.crate")
+	os.MkdirAll(filepath.Dir(cratePath), 0o755)
+	os.WriteFile(cratePath, cratePayload, 0o644)
+	if err := verifyCargoCache(cargoHome, m.Artifacts); err != nil {
+		t.Fatalf("valid cargo cache rejected: %v", err)
+	}
+
+	dbPath := filepath.Join(t.TempDir(), "decant.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Exec(`CREATE TABLE audit_event (repo TEXT, kind TEXT, package TEXT, version TEXT)`)
+	db.Exec(`INSERT INTO audit_event VALUES ('cargo', 'artifact_served', 'remove-dir-all', '0.8.0')`)
+	db.Close()
+	if err := verifyCargoAuditEventsSQLite(dbPath, "cargo", m.Artifacts); err != nil {
+		t.Fatalf("valid cargo audit rejected: %v", err)
+	}
+}
+
+func TestCargoOSVSnapshotHandlerAllowList(t *testing.T) {
+	base := t.TempDir()
+	osvRoot := filepath.Join(base, "osv")
+	if err := os.MkdirAll(filepath.Join(osvRoot, "crates.io"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "secret.txt"), []byte("top-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(osvRoot, "crates.io", "all.zip"), []byte("zip-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(osvRoot, "crates.io", "modified_id.csv"), []byte("csv-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(osvRoot, "crates.io", "other.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := cargoOSVSnapshotHandler(osvRoot)
+	for _, tc := range []struct {
+		path string
+		code int
+		body string
+	}{
+		{"/crates.io/all.zip", http.StatusOK, "zip-data"},
+		{"/crates.io/modified_id.csv", http.StatusOK, "csv-data"},
+		{"/../secret.txt", http.StatusNotFound, ""},
+		{"/crates.io/../../secret.txt", http.StatusNotFound, ""},
+		{"/crates.io/other.json", http.StatusNotFound, ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://example.invalid"+tc.path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.code {
+			t.Errorf("GET %s: status = %d, want %d", tc.path, rec.Code, tc.code)
+		}
+		if tc.code == http.StatusOK && rec.Body.String() != tc.body {
+			t.Errorf("GET %s: body = %q, want %q", tc.path, rec.Body.String(), tc.body)
+		}
+	}
+}

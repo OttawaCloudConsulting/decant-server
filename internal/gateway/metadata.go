@@ -25,10 +25,9 @@ import (
 // metadata is request path 4a: index the raw document, decide every version it lists, render
 // what the caller may see, record what was withheld or passed through, then answer.
 func (g *gateway) metadata(w http.ResponseWriter, r *http.Request, c *call) {
-	src := &source{MetadataSource: g.cache.Source(c.repo, cache.DefaultBudget)}
-	entry, idx, versions, err := g.indexMetadata(r.Context(), c, src)
+	entry, idx, versions, readErr, err := g.indexMetadata(r.Context(), c)
 	if err != nil {
-		g.indexFailed(w, r, c, src.err, err)
+		g.indexFailed(w, r, c, readErr, err)
 		return
 	}
 	decideCalls.Add(1)
@@ -129,7 +128,7 @@ func (g *gateway) renderMetadata(entry *indexCacheEntry, idx adapter.Index, vers
 	return resp, tag, nil
 }
 
-func (g *gateway) indexMetadata(ctx context.Context, c *call, src *source) (*indexCacheEntry, adapter.Index, []core.VersionRef, error) {
+func (g *gateway) indexMetadata(ctx context.Context, c *call) (*indexCacheEntry, adapter.Index, []core.VersionRef, error, error) {
 	key := indexCacheKey{
 		repo:     c.repo,
 		variant:  c.req.Variant,
@@ -137,37 +136,52 @@ func (g *gateway) indexMetadata(ctx context.Context, c *call, src *source) (*ind
 		upstream: upstreamRefKey(c.req.Upstream),
 	}
 	catalogEpoch := g.cache.CatalogEpoch()
-	var singlePrefetch [1]recordedRead
+	entry := g.indexes.get(key)
 	var prefetched []recordedRead
-	if entry := g.indexes.get(key); entry != nil && entry.catalogEpoch == catalogEpoch {
-		matched := true
-		if len(entry.deps) <= len(singlePrefetch) {
-			prefetched = singlePrefetch[:0]
+	var src *source
+	if entry != nil && entry.catalogEpoch == catalogEpoch {
+		if len(entry.deps) == 1 {
+			dep := entry.deps[0]
+			doc, err := g.cache.ReadMetadata(ctx, c.repo, cache.DefaultBudget, dep.ref)
+			if err == nil && doc.Gen == dep.gen && doc.Digest == dep.digest && headersEqual(doc.Header, dep.header) && g.cache.CatalogEpoch() == catalogEpoch {
+				return entry, entry.idx, entry.versions, nil, nil
+			}
+			remBudget := cache.DefaultBudget
+			if remBudget.Docs > 0 {
+				remBudget.Docs--
+			}
+			src = &source{MetadataSource: g.cache.Source(c.repo, remBudget), err: err}
+			prefetched = []recordedRead{{key: dep.key, doc: doc, err: err}}
 		} else {
+			src = &source{MetadataSource: g.cache.Source(c.repo, cache.DefaultBudget)}
+			matched := true
 			prefetched = make([]recordedRead, 0, len(entry.deps))
-		}
-		for _, dep := range entry.deps {
-			doc, err := src.Read(ctx, dep.ref)
-			prefetched = append(prefetched, recordedRead{key: dep.key, doc: doc, err: err})
-			if err != nil || doc.Gen != dep.gen || doc.Digest != dep.digest || !headersEqual(doc.Header, dep.header) {
-				matched = false
-				break
+			for _, dep := range entry.deps {
+				doc, err := src.Read(ctx, dep.ref)
+				prefetched = append(prefetched, recordedRead{key: dep.key, doc: doc, err: err})
+				if err != nil || doc.Gen != dep.gen || doc.Digest != dep.digest || !headersEqual(doc.Header, dep.header) {
+					matched = false
+					break
+				}
+			}
+			if matched && g.cache.CatalogEpoch() == catalogEpoch {
+				return entry, entry.idx, entry.versions, nil, nil
 			}
 		}
-		if matched && g.cache.CatalogEpoch() == catalogEpoch {
-			return entry, entry.idx, entry.versions, nil
-		}
+	}
+	if src == nil {
+		src = &source{MetadataSource: g.cache.Source(c.repo, cache.DefaultBudget)}
 	}
 
 	rec := &recordingSource{base: src, prefetched: prefetched}
 	idx, err := c.a.Index(ctx, c.req, rec)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, src.err, err
 	}
 	versions := idx.Versions()
-	var entry *indexCacheEntry
+	var outEntry *indexCacheEntry
 	if len(rec.deps) > 0 && g.cache.CatalogEpoch() == catalogEpoch {
-		entry = &indexCacheEntry{
+		outEntry = &indexCacheEntry{
 			key:          key,
 			catalogEpoch: catalogEpoch,
 			idx:          idx,
@@ -175,9 +189,9 @@ func (g *gateway) indexMetadata(ctx context.Context, c *call, src *source) (*ind
 			deps:         rec.deps,
 			size:         rec.totalBytes,
 		}
-		g.indexes.put(key, entry)
+		g.indexes.put(key, outEntry)
 	}
-	return entry, idx, versions, nil
+	return outEntry, idx, versions, nil, nil
 }
 
 type indexCacheKey struct {
@@ -541,35 +555,34 @@ func writeMetadata(w http.ResponseWriter, r *http.Request, resp core.Response) {
 
 func writeMetadataTag(w http.ResponseWriter, r *http.Request, resp core.Response, tag string) {
 	h := w.Header()
-	if len(resp.Header) == 1 {
-		if vs, ok := resp.Header["Content-Type"]; ok && len(vs) == 1 {
-			switch vs[0] {
-			case "text/plain; charset=utf-8":
-				h["Content-Type"] = headerCTTextPlain
-			case "application/octet-stream":
-				h["Content-Type"] = headerCTOctetStream
-			default:
-				h["Content-Type"] = slices.Clone(vs)
-			}
-		} else {
-			for k, vs := range resp.Header {
-				h[http.CanonicalHeaderKey(k)] = slices.Clone(vs)
-			}
-		}
-	} else {
+	if matches(r.Header["If-None-Match"], tag) {
 		for k, vs := range resp.Header {
-			h[http.CanonicalHeaderKey(k)] = slices.Clone(vs)
+			if k == "Content-Type" {
+				continue
+			}
+			ck := http.CanonicalHeaderKey(k)
+			if ck == "Content-Type" {
+				continue
+			}
+			h[ck] = slices.Clone(vs)
 		}
-	}
-	h.Set("ETag", tag)
-	h["Cache-Control"] = headerCachePrivate
-	h["Vary"] = headerVaryAuthAcc
-	if matches(r.Header.Values("If-None-Match"), tag) {
-		h.Del("Content-Type")
+		h["Etag"] = []string{tag}
+		h["Cache-Control"] = headerCachePrivate
+		h["Vary"] = headerVaryAuthAcc
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	h.Set("Content-Length", strconv.Itoa(len(resp.Body)))
+	for k, vs := range resp.Header {
+		if k == "Content-Type" {
+			h["Content-Type"] = vs[:len(vs):len(vs)]
+		} else {
+			h[http.CanonicalHeaderKey(k)] = slices.Clone(vs)
+		}
+	}
+	h["Etag"] = []string{tag}
+	h["Cache-Control"] = headerCachePrivate
+	h["Vary"] = headerVaryAuthAcc
+	h["Content-Length"] = []string{strconv.Itoa(len(resp.Body))}
 	w.WriteHeader(resp.Status)
 	if r.Method != http.MethodHead {
 		sendBytes(w, resp.Body)
@@ -811,6 +824,15 @@ func etagFromDigest(sum [32]byte) string {
 // matches reports whether an If-None-Match field lists tag. Weak and strong forms compare
 // equal, as RFC 9110 asks for If-None-Match. "*" is not a match: a 304 needs this hash.
 func matches(fields []string, tag string) bool {
+	if len(fields) == 1 {
+		f := fields[0]
+		if f == tag {
+			return true
+		}
+		if strings.IndexByte(f, ',') < 0 {
+			return strings.TrimPrefix(strings.TrimSpace(f), "W/") == tag
+		}
+	}
 	for _, field := range fields {
 		for t := range strings.SplitSeq(field, ",") {
 			if strings.TrimPrefix(strings.TrimSpace(t), "W/") == tag {

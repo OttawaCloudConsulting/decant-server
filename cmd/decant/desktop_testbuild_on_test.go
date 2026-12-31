@@ -20,6 +20,8 @@ func TestDesktopTestBuildOverrides(t *testing.T) {
 		"-metadata-ttl", "30s",
 		"-upstream", "go=http://127.0.0.1:18100/",
 		"-artifact-origin", "go=https://storage.googleapis.com/proxy-golang-org-prod/=http://127.0.0.1:18101/",
+		"-upstream", "cargo=http://127.0.0.1:18102/",
+		"-artifact-origin", "cargo=https://static.crates.io/crates/=http://127.0.0.1:18103/",
 	})
 	if err != nil {
 		t.Fatalf("parseDesktopArgs: %v", err)
@@ -41,19 +43,31 @@ func TestDesktopTestBuildOverrides(t *testing.T) {
 	if cfg.OSV.BaseURL != "http://127.0.0.1:18099" || time.Duration(cfg.OSV.PollInterval) != 2*time.Second || time.Duration(cfg.Cache.MetadataTTL) != 30*time.Second {
 		t.Fatalf("OSV/cache config = %+v %+v", cfg.OSV, cfg.Cache)
 	}
-	var found bool
+	var foundGo, foundCargo bool
 	for _, r := range cfg.Repositories {
-		if r.ID == "go" {
-			found = true
+		switch r.ID {
+		case "go":
+			foundGo = true
 			if r.Upstream != "http://127.0.0.1:18100/" {
 				t.Errorf("go upstream = %q", r.Upstream)
 			}
 			if got := r.ArtifactOrigins["https://storage.googleapis.com/proxy-golang-org-prod/"]; got != "http://127.0.0.1:18101/" {
 				t.Errorf("go artifact origin = %q", got)
 			}
+		case "cargo":
+			foundCargo = true
+			if r.Upstream != "http://127.0.0.1:18102/" {
+				t.Errorf("cargo upstream = %q", r.Upstream)
+			}
+			if got := r.ArtifactOrigins["https://static.crates.io/crates/"]; got != "http://127.0.0.1:18103/" {
+				t.Errorf("cargo artifact origin = %q", got)
+			}
 		}
 	}
-	if !found {
+	if !foundGo {
 		t.Fatal("go repository missing")
+	}
+	if !foundCargo {
+		t.Fatal("cargo repository missing")
 	}
 }

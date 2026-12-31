@@ -23,7 +23,11 @@ func (g *gateway) plumbing(w http.ResponseWriter, r *http.Request, c *call) {
 		g.reply(w, c.id, http.StatusNotFound, "not found")
 		return
 	}
-	write(w, p.RenderPlumbing(c.req, g.base(r, c.repo)))
+	resp := p.RenderPlumbing(c.req, g.base(r, c.repo))
+	if r.Method == http.MethodHead {
+		resp.Body = nil
+	}
+	write(w, resp)
 }
 
 // FeedDetail is the Detail of an AdvisoryFeedServed event. It lists every version the feed

@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.7.3",
+  "id": "MAL-DECANT-TEST-0007",
+  "summary": "Crafted malware record for decant tests: itoa 1.0.0",
+  "details": "Not a real advisory. scripts/osv-mirror adds it to a local mirror of the OSV crates.io export so tests can verify malware hard-blocking for Rust crates using the harmless itoa 1.0.0 crate. It never reaches the real OSV bucket.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "crates.io",
+        "name": "itoa",
+        "purl": "pkg:cargo/itoa"
+      },
+      "versions": [
+        "1.0.0"
+      ]
+    }
+  ]
+}
