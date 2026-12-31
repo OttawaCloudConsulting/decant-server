@@ -44,25 +44,6 @@ func (v *rubyGemsVersion) packKey() (uint64, bool) {
 	return 0, false
 }
 
-// RubyGemsVersion is a parsed RubyGems version that can be stored by value.
-type RubyGemsVersion struct {
-	v rubyGemsVersion
-}
-
-// ParseRubyGems parses a RubyGems version string by value.
-func ParseRubyGems(s string) (RubyGemsVersion, bool) {
-	var v RubyGemsVersion
-	if !parseRubyGemsInto(s, &v.v) {
-		return RubyGemsVersion{}, false
-	}
-	return v, true
-}
-
-// CompareRubyGems orders two RubyGemsVersion values identically to Version.Compare.
-func CompareRubyGems(a, b RubyGemsVersion) int {
-	return compareRubyGems(&a.v, &b.v)
-}
-
 func (rubyGemsComparer) Parse(s string) (Version, error) {
 	var v rubyGemsVersion
 	if !parseRubyGemsInto(s, &v) {
@@ -294,6 +275,7 @@ func parseRubyGemsGeneral(s string, dst *rubyGemsVersion) bool {
 				work = append(work[:i], work[j:]...)
 				break
 			}
+			i = j
 		}
 	}
 

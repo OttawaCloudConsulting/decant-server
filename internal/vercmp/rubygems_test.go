@@ -5,7 +5,9 @@ package vercmp
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/OttawaCloudConsulting/decant-server/internal/core"
 )
@@ -102,14 +104,6 @@ func TestRubyGemsCriticalEdgeCases(t *testing.T) {
 		{"1.6.1.a", "1.6.1", -1},
 		{"1.8.0.rc1", "1.8.0", -1},
 	} {
-		va, okA := ParseRubyGems(tc.a)
-		vb, okB := ParseRubyGems(tc.b)
-		if !okA || !okB {
-			t.Fatalf("ParseRubyGems(%q)=%v (%q)=%v", tc.a, okA, tc.b, okB)
-		}
-		if got := CompareRubyGems(va, vb); got != tc.want {
-			t.Errorf("CompareRubyGems(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
-		}
 		pa, err := c.Parse(tc.a)
 		if err != nil {
 			t.Fatal(err)
@@ -121,6 +115,84 @@ func TestRubyGemsCriticalEdgeCases(t *testing.T) {
 		if got, err := pa.Compare(pb); err != nil || got != tc.want {
 			t.Errorf("Compare(%q, %q) = %d, %v; want %d", tc.a, tc.b, got, err, tc.want)
 		}
+	}
+}
+
+func TestRubyGemsPrereleaseZeroRuns(t *testing.T) {
+	c := rubyGemsFor(t)
+
+	for _, tc := range []struct {
+		a, b string
+		want int
+	}{
+		// Unsuccessful zero run ending in a nonzero digit, followed by a matching zero run.
+		{"0.0.0.1.0.0.a", "0.0.0.1.a", 0},
+		{"0.0.0.1.0.0.a", "0.0.0.1", -1},
+		{"1.0.0.2.0.0.a", "1.0.0.2.a", 0},
+		{"1.0.0.10.0.a", "1.0.0.10.a", 0},
+		// Nonzero digit immediately before a letter: zero run does not match.
+		{"0.0.0.1a", "0.0.0.1.a", 0},
+		{"0.0.0.1a", "0.0.1.a", -1},
+		{"1.0.0.10a", "1.0.0.10.a", 0},
+		{"1.0.0.10a", "1.0.0.1.a", 1},
+		// Leading zeros in a nonzero segment vs dot-separated zero segments.
+		{"1.00.a", "1.a", 0},
+		{"1.01a", "1.1.a", 0},
+		{"1.0.01.0.a", "1.0.1.a", 0},
+		// Only the first matching zero run is stripped (Ruby sub!, not gsub!):
+		// "1.0.a.0.b" -> [1,"a",0,"b"], while "1.a.0.b" -> [1,"a","b"].
+		{"1.0.a.0.b", "1.a.0.b", 1},
+		{"1.0.a.0.b", "1.a.b", 1},
+		{"1.a.0.b", "1.a.b", 0},
+		{"0.0.1.0.a.0.b", "0.0.1.a.0.b", 1},
+		{"0.0.1.0.a.0.b", "0.0.1.a.b", 1},
+		{"0.0.1.a.0.b", "0.0.1.a.b", 0},
+		// Zero runs at start of string (\A).
+		{"0.0.0.a", "0.a", 0},
+		// Dash expansion (- -> .pre.) after unsuccessful zero runs, plus trailing zero strip.
+		{"0.0.0.1.0.0-alpha", "0.0.0.1-alpha", 0},
+		{"0.0.0.1--a", "0.0.0.1.pre.pre.a", 0},
+		{"0.0.0.1.0.0.a.0.0", "0.0.0.1.a", 0},
+	} {
+		pa, err := c.Parse(tc.a)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", tc.a, err)
+		}
+		pb, err := c.Parse(tc.b)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", tc.b, err)
+		}
+		if got, err := pa.Compare(pb); err != nil || got != tc.want {
+			t.Errorf("Compare(%q, %q) = %d, %v; want %d", tc.a, tc.b, got, err, tc.want)
+		}
+	}
+
+	// Regression for quadratic scanning of long zero runs ending in a nonzero digit.
+	prefix := strings.Repeat("0.", 50000) + "1"
+	longWithZeroRun := prefix + ".0.0.a"
+	longCanonical := prefix + ".a"
+
+	start := time.Now()
+	pa, err := c.Parse(longWithZeroRun)
+	if err != nil {
+		t.Fatalf("Parse(longWithZeroRun): %v", err)
+	}
+	pb, err := c.Parse(longCanonical)
+	if err != nil {
+		t.Fatalf("Parse(longCanonical): %v", err)
+	}
+	pr, err := c.Parse(prefix)
+	if err != nil {
+		t.Fatalf("Parse(prefix): %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("parsing 50k-segment zero-run versions took %v, expected linear time", elapsed)
+	}
+	if got, err := pa.Compare(pb); err != nil || got != 0 {
+		t.Errorf("Compare(longWithZeroRun, longCanonical) = %d, %v; want 0", got, err)
+	}
+	if got, err := pa.Compare(pr); err != nil || got != -1 {
+		t.Errorf("Compare(longWithZeroRun, prefix) = %d, %v; want -1", got, err)
 	}
 }
 
