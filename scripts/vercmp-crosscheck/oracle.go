@@ -31,6 +31,9 @@ func newOracle(eco core.Ecosystem, script, python string) oracle {
 	if eco == core.Go {
 		return newGoOracle(script)
 	}
+	if eco == core.RubyGems {
+		return newRubyGemsOracle(script)
+	}
 	if eco != core.PyPI {
 		if script == "" {
 			script = "scripts/vercmp-crosscheck/oracle.js"
@@ -75,10 +78,15 @@ type oracleResponse struct {
 	Java          string   `json:"java"`
 	Signs         []string `json:"signs"`
 
-	XMod string `json:"x_mod"`
+	XMod     string `json:"x_mod"`
+	RubyGems string `json:"rubygems"`
+	Ruby     string `json:"ruby"`
 }
 
 func (r oracleResponse) library() string {
+	if r.RubyGems != "" {
+		return "RubyGems " + r.RubyGems + " on Ruby " + r.Ruby
+	}
 	if r.XMod != "" {
 		return "golang.org/x/mod " + r.XMod
 	}

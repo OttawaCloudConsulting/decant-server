@@ -20,8 +20,9 @@ import (
 )
 
 type Store struct {
-	root string
-	lock *os.File
+	root      string
+	sha256Dir string
+	lock      *os.File
 }
 
 // New opens the store at root, creating its directories. It deletes whatever a crashed process
@@ -35,7 +36,11 @@ func New(root string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{root: root, lock: lock}
+	s := &Store{
+		root:      root,
+		sha256Dir: filepath.Join(root, "sha256") + string(filepath.Separator),
+		lock:      lock,
+	}
 	if err := s.prepare(); err != nil {
 		s.Close()
 		return nil, err
@@ -63,9 +68,32 @@ func (s *Store) prepare() error {
 
 func (s *Store) staging() string { return filepath.Join(s.root, "staging") }
 
+const hexDigits = "0123456789abcdef"
+
 func (s *Store) path(d blob.Digest) string {
-	hex := d.String()
-	return filepath.Join(s.root, "sha256", hex[:2], hex)
+	dir := s.sha256Dir
+	if dir == "" {
+		dir = filepath.Join(s.root, "sha256") + string(filepath.Separator)
+	}
+	var buf [512]byte
+	need := len(dir) + 2 + 1 + 64
+	var out []byte
+	if need <= len(buf) {
+		out = buf[:need]
+	} else {
+		out = make([]byte, need)
+	}
+	n := copy(out, dir)
+	out[n] = hexDigits[d[0]>>4]
+	out[n+1] = hexDigits[d[0]&0x0f]
+	out[n+2] = filepath.Separator
+	n += 3
+	for _, b := range d {
+		out[n] = hexDigits[b>>4]
+		out[n+1] = hexDigits[b&0x0f]
+		n += 2
+	}
+	return string(out)
 }
 
 func (s *Store) Stage(ctx context.Context) (blob.Staged, error) {
@@ -79,6 +107,37 @@ func (s *Store) Stage(ctx context.Context) (blob.Staged, error) {
 func (s *Store) Open(ctx context.Context, d blob.Digest) (io.ReadCloser, error) {
 	return os.Open(s.path(d))
 }
+
+// OpenRange opens a committed blob starting at byte offset. When length is negative, it returns
+// the underlying *os.File positioned at offset so callers can stream to EOF with sendfile;
+// otherwise it caps reads to length bytes without reading beyond the range.
+func (s *Store) OpenRange(ctx context.Context, d blob.Digest, offset, length int64) (io.ReadCloser, error) {
+	if offset < 0 {
+		return nil, fmt.Errorf("blob: negative range offset %d", offset)
+	}
+	f, err := os.Open(s.path(d))
+	if err != nil {
+		return nil, err
+	}
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	if length < 0 {
+		return f, nil
+	}
+	return &rangeFile{f: f, lr: io.LimitedReader{R: f, N: length}}, nil
+}
+
+type rangeFile struct {
+	f  *os.File
+	lr io.LimitedReader
+}
+
+func (r *rangeFile) Read(p []byte) (int, error) { return r.lr.Read(p) }
+func (r *rangeFile) Close() error               { return r.f.Close() }
 
 type staged struct {
 	s    *Store

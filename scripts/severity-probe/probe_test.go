@@ -152,3 +152,31 @@ func TestRunProbeDetectsMismatch(t *testing.T) {
 		t.Fatalf("expected mismatch failure, got %+v", results)
 	}
 }
+
+func TestRubyGemsWithheldAtMetadataAndSkipUnrated(t *testing.T) {
+	vers := parseRubyCompactInfoVersions("---\n3.4.1 |checksum:aaa\n3.4.2-x86_64-linux-gnu |checksum:bbb\n3.4.2 |checksum:ccc\n")
+	if len(vers) != 2 || vers[0] != "3.4.1" || vers[1] != "3.4.2" {
+		t.Fatalf("parseRubyCompactInfoVersions = %v, want [3.4.1 3.4.2]", vers)
+	}
+
+	runners, err := runnersFor("rubygems", "")
+	if err != nil || len(runners) != 2 {
+		t.Fatalf("runnersFor(rubygems, \"\") = %d, %v; want 2", len(runners), err)
+	}
+
+	// Verify -skip-unrated and -skip-malware filter both crafted rows.
+	rows := rubyGemsRunner{client: "bundle"}.Rows()
+	if len(rows) != 6 {
+		t.Fatalf("rubygems rows = %d, want 6", len(rows))
+	}
+	var kept int
+	for _, r := range rows {
+		if r.Unrated || r.Malware {
+			continue
+		}
+		kept++
+	}
+	if kept != 4 {
+		t.Fatalf("non-crafted rubygems rows = %d, want 4", kept)
+	}
+}

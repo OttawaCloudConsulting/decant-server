@@ -105,6 +105,7 @@ const clients: Record<string, [string, string]> = {
   maven: ['Maven mirror', ''],
   nuget: ['NuGet source', 'v3/index.json'],
   go: ['Go proxy', ''],
+  rubygems: ['RubyGems source', ''],
 }
 
 function scannerStatus(state?: string) {

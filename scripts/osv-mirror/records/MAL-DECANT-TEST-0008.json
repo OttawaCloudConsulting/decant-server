@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.7.3",
+  "id": "MAL-DECANT-TEST-0008",
+  "summary": "Crafted malware record for decant tests: colorize 1.0.5",
+  "details": "Not a real advisory. scripts/osv-mirror adds it to a local mirror of the OSV RubyGems export so tests can verify malware hard-blocking for Ruby gems using the harmless colorize 1.0.5 gem. It never reaches the real OSV bucket.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "RubyGems",
+        "name": "colorize",
+        "purl": "pkg:gem/colorize"
+      },
+      "versions": [
+        "1.0.5"
+      ]
+    }
+  ]
+}

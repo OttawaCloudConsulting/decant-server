@@ -85,10 +85,10 @@ func (g *gateway) artifact(w http.ResponseWriter, r *http.Request, c *call) {
 		return
 	}
 	h := w.Header()
-	h.Set("Content-Type", "application/octet-stream")
+	h["Content-Type"] = headerCTOctetStream
 	h.Set("Content-Length", strconv.FormatInt(e.Size, 10))
-	h.Set("Cache-Control", "private, no-cache")
-	h.Set("Vary", "Authorization")
+	h["Cache-Control"] = headerCachePrivate
+	h["Vary"] = headerVaryAuth
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return

@@ -47,6 +47,8 @@ func For(e core.Ecosystem) (Comparer, bool) {
 		return mavenComparer{}, true
 	case core.Go:
 		return goComparer{}, true
+	case core.RubyGems:
+		return rubyGemsComparer{}, true
 	case core.Helm:
 		return helmComparer{}, true
 	}
@@ -57,7 +59,7 @@ func For(e core.Ecosystem) (Comparer, bool) {
 // and interval pruning agree with linear comparison. Maven's order is not transitive.
 func isTransitive(c Comparer) bool {
 	switch c.(type) {
-	case npmComparer, pypiComparer, nugetComparer, goComparer, helmComparer:
+	case npmComparer, pypiComparer, nugetComparer, goComparer, rubyGemsComparer, helmComparer:
 		return true
 	}
 	return false
@@ -82,6 +84,10 @@ func fastCmp(a, b Version) (int, error) {
 	case *goVersion:
 		if vb, ok := b.(*goVersion); ok {
 			return compareGo(va, vb), nil
+		}
+	case *rubyGemsVersion:
+		if vb, ok := b.(*rubyGemsVersion); ok {
+			return compareRubyGems(va, vb), nil
 		}
 	}
 	return a.Compare(b)
@@ -561,6 +567,7 @@ type MatcherSet struct {
 	prefixMax        []upperBound
 	broken           []span
 	fallback         []*Matcher
+	rubyTable        *rubyMaskTable
 }
 
 // NewMatcherSet builds an indexed matcher across matchers. Any nil entry is treated as
@@ -658,6 +665,9 @@ func NewMatcherSet(c Comparer, matchers []*Matcher) *MatcherSet {
 				ms.rightPrefixMask[i] = acc
 			}
 		}
+		if _, ok := c.(rubyGemsComparer); ok && len(ms.broken) == 0 {
+			ms.rubyTable = buildRubyMaskTable(ms)
+		}
 	} else {
 		w := ms.words
 		if len(ms.leftOpen) > 0 && len(ms.leftOpen)*w <= maxWordMaskTable {
@@ -745,6 +755,17 @@ func (ms *MatcherSet) MatchStringMask(s string) (inMask, openMask uint64, parsed
 			inMask, openMask = ms.matchMaskGoFallback(gv)
 		}
 		return inMask, openMask, true
+	case rubyGemsComparer:
+		var rv rubyGemsVersion
+		if !parseRubyGemsInto(s, &rv) {
+			return 0, 0, false
+		}
+		if len(ms.broken) == 0 {
+			inMask, openMask = ms.matchMaskRubyGems(&rv)
+		} else {
+			inMask, openMask = ms.matchMaskRubyGemsFallback(rv)
+		}
+		return inMask, openMask, true
 	default:
 		pv, err := ms.c.Parse(s)
 		if err != nil {
@@ -757,6 +778,94 @@ func (ms *MatcherSet) MatchStringMask(s string) (inMask, openMask uint64, parsed
 
 func (ms *MatcherSet) matchMaskNPMFallback(nv npmVersion) (inMask, openMask uint64) {
 	return ms.matchMask(&nv)
+}
+
+func (ms *MatcherSet) matchMaskRubyGemsFallback(rv rubyGemsVersion) (inMask, openMask uint64) {
+	return ms.matchMask(&rv)
+}
+
+func (ms *MatcherSet) matchMaskRubyGems(rv *rubyGemsVersion) (inMask, openMask uint64) {
+	if ms.rubyTable != nil {
+		return ms.rubyTable.matchMask(rv, ms.exactErrMask)
+	}
+	inMask = ms.unboundedMask
+	if len(ms.exact) > 0 {
+		lo, hi := 0, len(ms.exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareRubyGems(rv, ms.exact[mid].v.(*rubyGemsVersion)) <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(ms.exact); i++ {
+			if compareRubyGems(rv, ms.exact[i].v.(*rubyGemsVersion)) != 0 {
+				break
+			}
+			inMask |= uint64(1) << ms.exact[i].setIdx
+		}
+	}
+	if len(ms.leftOpen) > 0 {
+		lo, hi := 0, len(ms.leftOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareRubyGems(rv, ms.leftOpen[mid].hi.v.(*rubyGemsVersion))
+			if c < 0 || (c == 0 && ms.leftOpen[mid].closed) {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo < len(ms.leftOpen) {
+			inMask |= ms.leftSuffixMask[lo]
+		}
+	}
+	if len(ms.rightOpen) > 0 {
+		lo, hi := 0, len(ms.rightOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareRubyGems(rv, ms.rightOpen[mid].lo.v.(*rubyGemsVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo > 0 {
+			inMask |= ms.rightPrefixMask[lo-1]
+		}
+	}
+	if len(ms.spans) > 0 {
+		lo, hi := 0, len(ms.spans)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareRubyGems(rv, ms.spans[mid].lo.v.(*rubyGemsVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo - 1; i >= 0; i-- {
+			pm := ms.prefixMax[i]
+			if pm.hasHi {
+				c := compareRubyGems(rv, pm.v.(*rubyGemsVersion))
+				if c > 0 || (c == 0 && !pm.closed) {
+					break
+				}
+			}
+			s := ms.spans[i]
+			bit := uint64(1) << s.setIdx
+			if inMask&bit != 0 {
+				continue
+			}
+			c := compareRubyGems(rv, s.hi.v.(*rubyGemsVersion))
+			if c < 0 || (c == 0 && s.closed) {
+				inMask |= bit
+			}
+		}
+	}
+	openMask = ms.exactErrMask &^ inMask
+	return inMask, openMask
 }
 
 func (ms *MatcherSet) matchMaskNPM(nv *npmVersion) (inMask, openMask uint64) {
@@ -975,6 +1084,17 @@ func (ms *MatcherSet) MatchStringWords(s string, inWords, openWords []uint64) (p
 		}
 		ms.matchWords(&pv, inWords, openWords)
 		return true
+	case rubyGemsComparer:
+		var rv rubyGemsVersion
+		if !parseRubyGemsInto(s, &rv) {
+			return false
+		}
+		if len(ms.broken) == 0 {
+			ms.matchWordsRubyGems(&rv, inWords, openWords)
+		} else {
+			ms.matchWordsRubyGemsFallback(rv, inWords, openWords)
+		}
+		return true
 	default:
 		pv, err := ms.c.Parse(s)
 		if err != nil {
@@ -991,6 +1111,117 @@ func (ms *MatcherSet) matchWordsGoFallback(gv goVersion, inWords, openWords []ui
 
 func (ms *MatcherSet) matchWordsNPMFallback(nv npmVersion, inWords, openWords []uint64) {
 	ms.matchWords(&nv, inWords, openWords)
+}
+
+func (ms *MatcherSet) matchWordsRubyGemsFallback(rv rubyGemsVersion, inWords, openWords []uint64) {
+	ms.matchWords(&rv, inWords, openWords)
+}
+
+func (ms *MatcherSet) matchWordsRubyGems(rv *rubyGemsVersion, inWords, openWords []uint64) {
+	words := ms.words
+	inW := inWords[:words]
+	openW := openWords[:words]
+	copy(inW, ms.unboundedWords)
+	if len(ms.exact) > 0 {
+		lo, hi := 0, len(ms.exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareRubyGems(rv, ms.exact[mid].v.(*rubyGemsVersion)) <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(ms.exact); i++ {
+			if compareRubyGems(rv, ms.exact[i].v.(*rubyGemsVersion)) != 0 {
+				break
+			}
+			idx := ms.exact[i].setIdx
+			inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+		}
+	}
+	if len(ms.leftOpen) > 0 {
+		lo, hi := 0, len(ms.leftOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareRubyGems(rv, ms.leftOpen[mid].hi.v.(*rubyGemsVersion))
+			if c < 0 || (c == 0 && ms.leftOpen[mid].closed) {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo < len(ms.leftOpen) {
+			if len(ms.leftSuffixWords) > 0 {
+				src := ms.leftSuffixWords[lo*words : (lo+1)*words]
+				for w := range words {
+					inW[w] |= src[w]
+				}
+			} else {
+				for i := lo; i < len(ms.leftOpen); i++ {
+					idx := ms.leftOpen[i].setIdx
+					inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+				}
+			}
+		}
+	}
+	if len(ms.rightOpen) > 0 {
+		lo, hi := 0, len(ms.rightOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareRubyGems(rv, ms.rightOpen[mid].lo.v.(*rubyGemsVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo > 0 {
+			if len(ms.rightPrefixWords) > 0 {
+				src := ms.rightPrefixWords[(lo-1)*words : lo*words]
+				for w := range words {
+					inW[w] |= src[w]
+				}
+			} else {
+				for i := range lo {
+					idx := ms.rightOpen[i].setIdx
+					inW[idx>>6] |= uint64(1) << (uint(idx) & 63)
+				}
+			}
+		}
+	}
+	if len(ms.spans) > 0 {
+		lo, hi := 0, len(ms.spans)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareRubyGems(rv, ms.spans[mid].lo.v.(*rubyGemsVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo - 1; i >= 0; i-- {
+			pm := ms.prefixMax[i]
+			if pm.hasHi {
+				c := compareRubyGems(rv, pm.v.(*rubyGemsVersion))
+				if c > 0 || (c == 0 && !pm.closed) {
+					break
+				}
+			}
+			s := ms.spans[i]
+			wIdx := s.setIdx >> 6
+			bit := uint64(1) << (uint(s.setIdx) & 63)
+			if inW[wIdx]&bit != 0 {
+				continue
+			}
+			c := compareRubyGems(rv, s.hi.v.(*rubyGemsVersion))
+			if c < 0 || (c == 0 && s.closed) {
+				inW[wIdx] |= bit
+			}
+		}
+	}
+	for w := range words {
+		openW[w] = ms.exactErrWords[w] &^ inW[w]
+	}
 }
 
 func (ms *MatcherSet) matchWordsGo(gv *goVersion, inWords, openWords []uint64) {
@@ -1310,6 +1541,111 @@ func (ms *MatcherSet) matchGoFallback(gv goVersion, out []uint8) {
 	ms.Match(&gv, out)
 }
 
+func (ms *MatcherSet) matchRubyGemsFallback(rv rubyGemsVersion, out []uint8) {
+	ms.Match(&rv, out)
+}
+
+func (ms *MatcherSet) matchRubyGems(rv *rubyGemsVersion, out []uint8) {
+	if ms.rubyTable != nil {
+		inMask, openMask := ms.rubyTable.matchMask(rv, ms.exactErrMask)
+		for i := range ms.n {
+			bit := uint64(1) << i
+			switch {
+			case inMask&bit != 0:
+				out[i] = SetIn
+			case openMask&bit != 0:
+				out[i] = SetOpen
+			default:
+				out[i] = SetOut
+			}
+		}
+		return
+	}
+	clear(out[:ms.n])
+	for _, g := range ms.unbounded {
+		out[g] = SetIn
+	}
+	if len(ms.exact) > 0 {
+		lo, hi := 0, len(ms.exact)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareRubyGems(rv, ms.exact[mid].v.(*rubyGemsVersion)) <= 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(ms.exact); i++ {
+			if compareRubyGems(rv, ms.exact[i].v.(*rubyGemsVersion)) != 0 {
+				break
+			}
+			out[ms.exact[i].setIdx] = SetIn
+		}
+	}
+	if len(ms.leftOpen) > 0 {
+		lo, hi := 0, len(ms.leftOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			c := compareRubyGems(rv, ms.leftOpen[mid].hi.v.(*rubyGemsVersion))
+			if c < 0 || (c == 0 && ms.leftOpen[mid].closed) {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo; i < len(ms.leftOpen); i++ {
+			out[ms.leftOpen[i].setIdx] = SetIn
+		}
+	}
+	if len(ms.rightOpen) > 0 {
+		lo, hi := 0, len(ms.rightOpen)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareRubyGems(rv, ms.rightOpen[mid].lo.v.(*rubyGemsVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := range lo {
+			out[ms.rightOpen[i].setIdx] = SetIn
+		}
+	}
+	if len(ms.spans) > 0 {
+		lo, hi := 0, len(ms.spans)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if compareRubyGems(rv, ms.spans[mid].lo.v.(*rubyGemsVersion)) < 0 {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		for i := lo - 1; i >= 0; i-- {
+			pm := ms.prefixMax[i]
+			if pm.hasHi {
+				c := compareRubyGems(rv, pm.v.(*rubyGemsVersion))
+				if c > 0 || (c == 0 && !pm.closed) {
+					break
+				}
+			}
+			s := ms.spans[i]
+			if out[s.setIdx] == SetIn {
+				continue
+			}
+			c := compareRubyGems(rv, s.hi.v.(*rubyGemsVersion))
+			if c < 0 || (c == 0 && s.closed) {
+				out[s.setIdx] = SetIn
+			}
+		}
+	}
+	for _, g := range ms.exactErrSets {
+		if out[g] == SetOut {
+			out[g] = SetOpen
+		}
+	}
+}
+
 func (ms *MatcherSet) matchGo(gv *goVersion, out []uint8) {
 	clear(out[:ms.n])
 	for _, g := range ms.unbounded {
@@ -1502,6 +1838,17 @@ func (ms *MatcherSet) MatchString(s string, out []uint8) (parsed bool) {
 			ms.matchGo(&gv, out)
 		} else {
 			ms.matchGoFallback(gv, out)
+		}
+		return true
+	case rubyGemsComparer:
+		var rv rubyGemsVersion
+		if !parseRubyGemsInto(s, &rv) {
+			return false
+		}
+		if ms.fallback == nil && len(ms.broken) == 0 {
+			ms.matchRubyGems(&rv, out)
+		} else {
+			ms.matchRubyGemsFallback(rv, out)
 		}
 		return true
 	default:

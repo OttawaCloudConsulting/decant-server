@@ -66,10 +66,17 @@ var ErrAllWithheld = errors.New("adapter: all versions withheld")
 // PassThroughRenderer is an optional interface for adapters whose Parse returns PassThrough
 // requests and that control headers or transform the cached upstream document (for example,
 // setting Content-Type for Go .info/.mod or rewriting PHP metadata). When an adapter does not
-// implement it, gateway serves the cached bytes with their upstream Content-Type (or
-// application/octet-stream if absent).
+// implement it, gateway streams the cached bytes directly from the blob store.
 type PassThroughRenderer interface {
 	RenderPassThrough(req Request, base *url.URL, doc RawDocument) (core.Response, error)
+}
+
+// PassThroughStreamPolicy is an optional interface for adapters whose PassThrough documents
+// should be streamed directly from the blob store with HEAD, conditional If-None-Match (304),
+// Range (206/416), If-Range, and Repr-Digest support, without loading the full document into
+// memory. When stream is false, gateway falls back to PassThroughRenderer.
+type PassThroughStreamPolicy interface {
+	PassThroughHeaders(req Request, upstreamHeader map[string][]string) (header map[string][]string, stream bool)
 }
 
 // Plumber is an adapter whose Parse returns Plumbing requests. gateway type-asserts it, and

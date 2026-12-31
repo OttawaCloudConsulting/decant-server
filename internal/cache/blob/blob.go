@@ -62,6 +62,13 @@ type Store interface {
 	Open(ctx context.Context, d Digest) (io.ReadCloser, error)
 }
 
+// RangeReader is an optional interface implemented by Stores that can stream a byte range of a
+// committed blob directly from storage without reading preceding bytes into memory. When length
+// is negative, the returned reader streams from offset through the end of the blob.
+type RangeReader interface {
+	OpenRange(ctx context.Context, d Digest, offset, length int64) (io.ReadCloser, error)
+}
+
 type Staged interface {
 	io.Writer
 	// Commit makes the bytes written so far durable and readable under their digest.

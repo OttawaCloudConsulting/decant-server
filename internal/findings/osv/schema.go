@@ -74,6 +74,8 @@ CREATE INDEX osv_critical ON osv_advisory (ecosystem, modified DESC, id)
 const (
 	bumpGen = `INSERT INTO osv_state (ecosystem, gen, loaded, as_of, cursor) VALUES (?1, 1, 0, 0, 0)
 		ON CONFLICT (ecosystem) DO UPDATE SET gen = gen + 1`
+	bumpGenPending = `INSERT INTO osv_state (ecosystem, gen, loaded, as_of, cursor, pending) VALUES (?1, 1, 0, 0, 0, 1)
+		ON CONFLICT (ecosystem) DO UPDATE SET gen = gen + 1, pending = 1`
 	markPending = `UPDATE osv_state SET pending = 1 WHERE ecosystem = ?1`
 	finishSync  = `UPDATE osv_state SET loaded = 1, pending = 0, cursor = ?2, as_of = ?3, last_success = ?4 WHERE ecosystem = ?1`
 	readState   = `SELECT gen, loaded, as_of, cursor FROM osv_state WHERE ecosystem = ?1`

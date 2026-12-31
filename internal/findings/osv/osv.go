@@ -13,6 +13,7 @@ import (
 	"expvar"
 	"fmt"
 	"log/slog"
+	"math/bits"
 	"net"
 	"net/http"
 	"os"
@@ -38,7 +39,14 @@ const (
 var syncCycles = expvar.NewMap("findings_osv_sync_cycles")
 
 // dirs maps an ecosystem to its directory in the OSV bucket and its package.ecosystem value.
-var dirs = map[core.Ecosystem]string{core.NPM: "npm", core.PyPI: "PyPI", core.Maven: "Maven", core.NuGet: "NuGet", core.Go: "Go"}
+var dirs = map[core.Ecosystem]string{
+	core.NPM:      "npm",
+	core.PyPI:     "PyPI",
+	core.Maven:    "Maven",
+	core.NuGet:    "NuGet",
+	core.Go:       "Go",
+	core.RubyGems: "RubyGems",
+}
 
 type Config struct {
 	Ecosystem core.Ecosystem
@@ -63,13 +71,20 @@ type Config struct {
 
 // Source implements findings.Source for one ecosystem.
 type Source struct {
-	db       *store.DB
-	cfg      Config
-	eco      core.Ecosystem
-	dir      string
-	cmp      vercmp.Comparer
-	lim      limits
-	epochKey string
+	db            *store.DB
+	cfg           Config
+	eco           core.Ecosystem
+	dir           string
+	cmp           vercmp.Comparer
+	lim           limits
+	epochKey      string
+	cachedEco     core.Ecosystem
+	stateQuery    string
+	advMultiSQL   string
+	advSingleSQL  string
+	affMultiSQL   string
+	affMulti10SQL string
+	affSingleSQL  string
 	// mu keeps Sync calls one at a time.
 	mu             sync.Mutex
 	failedAttempts expvar.Int
@@ -121,15 +136,23 @@ func New(ctx context.Context, db *store.DB, cfg Config) (*Source, error) {
 	if err := db.Migrate(ctx, schema); err != nil {
 		return nil, err
 	}
+	ecoStr := string(cfg.Ecosystem)
 	return &Source{
-		db:       db,
-		cfg:      cfg,
-		eco:      cfg.Ecosystem,
-		dir:      dir,
-		cmp:      c,
-		lim:      defaultLimits,
-		epochKey: "osv:" + string(cfg.Ecosystem),
-		cachePkg: make(map[string]*packageData),
+		db:            db,
+		cfg:           cfg,
+		eco:           cfg.Ecosystem,
+		dir:           dir,
+		cmp:           c,
+		lim:           defaultLimits,
+		epochKey:      "osv:" + ecoStr,
+		cachedEco:     cfg.Ecosystem,
+		stateQuery:    "SELECT gen, loaded, as_of, pending FROM osv_state WHERE ecosystem = '" + ecoStr + "'",
+		advMultiSQL:   insertAdvisoryMultiSQL(ecoStr, multiInsertRows),
+		advSingleSQL:  insertAdvisoryMultiSQL(ecoStr, 1),
+		affMultiSQL:   insertAffectedMultiSQL(ecoStr, multiInsertRows),
+		affMulti10SQL: insertAffectedMultiSQL(ecoStr, multiInsertAff10),
+		affSingleSQL:  insertAffectedMultiSQL(ecoStr, 1),
+		cachePkg:      make(map[string]*packageData),
 	}, nil
 }
 
@@ -183,8 +206,13 @@ func (s *Source) readPersistedState(ctx context.Context) (state, error) {
 	var st state
 	err := s.db.Read(ctx, func(tx store.Tx) error {
 		var asOf int64
-		err := tx.QueryRow(`SELECT gen, loaded, as_of, pending FROM osv_state WHERE ecosystem = ?`, string(s.eco)).
-			Scan(&st.gen, &st.loaded, &asOf, &st.pending)
+		var row *sql.Row
+		if s.eco == s.cachedEco {
+			row = tx.QueryRow(s.stateQuery)
+		} else {
+			row = tx.QueryRow(`SELECT gen, loaded, as_of, pending FROM osv_state WHERE ecosystem = ?`, string(s.eco))
+		}
+		err := row.Scan(&st.gen, &st.loaded, &asOf, &st.pending)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -197,31 +225,21 @@ func (s *Source) readPersistedState(ctx context.Context) (state, error) {
 	return st, err
 }
 
-func (s *Source) cacheHas(pkg string) bool {
+func (s *Source) cachePeek(pkg string) (*packageData, state, uint64, bool) {
 	if s.db.Closed() || s.syncing.Load() {
-		return false
+		return nil, state{}, 0, false
 	}
 	ep := s.db.Epoch(s.epochKey)
 	s.cacheMu.RLock()
-	ok := s.hasSt && s.cacheEp == ep && s.cachePkg[pkg] != nil
-	s.cacheMu.RUnlock()
-	return ok
-}
-
-func (s *Source) cacheGetForState(pkg string, curSt state) (*packageData, bool) {
-	if s.db.Closed() || s.syncing.Load() {
-		return nil, false
-	}
-	ep := s.db.Epoch(s.epochKey)
-	s.cacheMu.RLock()
-	if s.hasSt && s.cacheEp == ep && s.cacheSt.equal(curSt) {
+	if s.hasSt && s.cacheEp == ep {
 		if data, ok := s.cachePkg[pkg]; ok {
+			st := s.cacheSt
 			s.cacheMu.RUnlock()
-			return data, true
+			return data, st, ep, true
 		}
 	}
 	s.cacheMu.RUnlock()
-	return nil, false
+	return nil, state{}, 0, false
 }
 
 func (s *Source) cachePut(epBefore uint64, st state, pkgs map[string]*packageData) {
@@ -272,12 +290,12 @@ func (s *Source) Lookup(ctx context.Context, p core.PackageRef, vs []core.Versio
 	if err := ctx.Err(); err != nil {
 		return core.FindingSet{}, err
 	}
-	if s.cacheHas(p.Name) {
+	if data, cachedSt, ep, ok := s.cachePeek(p.Name); ok {
 		curSt, err := s.readPersistedState(ctx)
 		if err != nil {
 			return core.FindingSet{}, err
 		}
-		if data, ok := s.cacheGetForState(p.Name, curSt); ok {
+		if cachedSt.equal(curSt) && !s.syncing.Load() && s.db.Epoch(s.epochKey) == ep {
 			return s.matchVersions(curSt, data, vs), nil
 		}
 	}
@@ -502,16 +520,17 @@ func (s *Source) LookupBatch(ctx context.Context, qs []findings.BatchQuery) ([]c
 }
 
 type packageData struct {
-	advs       []advisory
-	sets       []matchSet
-	bySet      map[string]int
-	matcherSet *vercmp.MatcherSet
-	bounded    bool
-	defective  bool
-	maskMu     sync.RWMutex
-	maskCache  map[uint64][]core.Finding
-	mask4Cache map[[4]uint64][]core.Finding
-	wordsCache map[string][]core.Finding
+	advs          []advisory
+	sets          []matchSet
+	bySet         map[string]int
+	bySetFindings [][]core.Finding
+	matcherSet    *vercmp.MatcherSet
+	bounded       bool
+	defective     bool
+	maskMu        sync.RWMutex
+	maskCache     map[uint64][]core.Finding
+	mask4Cache    map[[4]uint64][]core.Finding
+	wordsCache    map[string][]core.Finding
 }
 
 const maxCachedMasks = 512
@@ -645,6 +664,19 @@ func (d *packageData) finalize(c vercmp.Comparer) {
 	if len(d.advs) == 0 {
 		return
 	}
+	d.bySetFindings = make([][]core.Finding, len(d.sets))
+	for i := range d.advs {
+		g := d.advs[i].set
+		cur := d.bySetFindings[g]
+		switch len(cur) {
+		case 0:
+			d.bySetFindings[g] = d.advs[i].single
+		case 1:
+			d.bySetFindings[g] = []core.Finding{cur[0], d.advs[i].finding}
+		default:
+			d.bySetFindings[g] = append(cur, d.advs[i].finding)
+		}
+	}
 	d.bounded = slices.ContainsFunc(d.sets, func(m matchSet) bool { return !m.unbounded })
 	if d.bounded && len(d.sets) >= 4 {
 		ms := make([]*vercmp.Matcher, len(d.sets))
@@ -708,6 +740,32 @@ func (s *Source) matchVersions(st state, data *packageData, vs []core.VersionRef
 	bounded := data.bounded
 	ms := data.matcherSet
 	if ms != nil && ms.SupportsMask() {
+		if len(vs) == 1 {
+			v := vs[0]
+			inMask, openMask, parsed := ms.MatchStringMask(v.Version)
+			if !parsed {
+				for g, m := range sets {
+					bit := uint64(1) << g
+					if m.unbounded || slices.Contains(m.set.Exact, v.Version) {
+						inMask |= bit
+					} else {
+						openMask |= bit
+					}
+				}
+			}
+			fs.ByVersion[0].State = base
+			if defective || openMask != 0 {
+				fs.ByVersion[0].State = unparseable
+			}
+			if inMask != 0 {
+				if inMask&(inMask-1) == 0 {
+					fs.ByVersion[0].Findings = data.bySetFindings[bits.TrailingZeros64(inMask)]
+				} else {
+					fs.ByVersion[0].Findings = data.findingsForMask(inMask)
+				}
+			}
+			return fs
+		}
 		var lastMask uint64
 		var lastFindings []core.Finding
 		for i, v := range vs {
@@ -733,7 +791,12 @@ func (s *Source) matchVersions(st state, data *packageData, vs []core.VersionRef
 				fs.ByVersion[i].Findings = lastFindings
 				continue
 			}
-			f := data.findingsForMask(inMask)
+			var f []core.Finding
+			if inMask&(inMask-1) == 0 {
+				f = data.bySetFindings[bits.TrailingZeros64(inMask)]
+			} else {
+				f = data.findingsForMask(inMask)
+			}
 			lastMask, lastFindings = inMask, f
 			fs.ByVersion[i].Findings = f
 		}

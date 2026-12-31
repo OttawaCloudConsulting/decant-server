@@ -12,9 +12,10 @@ pip) eco=pypi; feed=PyPI ;;
 maven) eco=maven; feed=Maven; pkg=test:trial ;;
 dotnet) eco=nuget; feed=NuGet ;;
 go) eco=go; feed=Go; pkg=example.com/trial ;;
+rubygems) eco=rubygems; feed=RubyGems ;;
 docker) eco=oci; pkg=team/trial ;;
 helm) eco=helm; pkg=team/trial ;;
-*) echo 'usage: cutover.sh npm|pip|maven|dotnet|go|docker|helm' >&2; exit 2 ;;
+*) echo 'usage: cutover.sh npm|pip|maven|dotnet|go|rubygems|docker|helm' >&2; exit 2 ;;
 esac
 work=$(mktemp -d /tmp/decant-cutover.XXXXXXXX)
 export E2E_DIR=$work
@@ -124,6 +125,13 @@ profile() {
 			printf 'machine %s login runner password %s\n' "${edge#*://}" "$secret" >"$dir/netrc"
 			chmod 600 "$dir/netrc"
 		fi ;;
+	rubygems)
+		printf -- '---\nBUNDLE_MIRROR__HTTPS://RUBYGEMS__ORG/: "%s/"\n' "$base" >"$dir/config"
+		if [ -n "$secret" ]; then
+			local key
+			key=$(printf '%s/' "$base" | tr '[:lower:]' '[:upper:]' | sed 's/\./__/g')
+			printf 'BUNDLE_%s: "runner:%s"\n' "$key" "$secret" >>"$dir/config"
+		fi ;;
 	docker|helm)
 		if [ -n "$secret" ]; then
 			auth=$(printf 'runner:%s' "$secret" | base64 -w0)
@@ -191,6 +199,15 @@ XML
 		fi
 		"${clean[@]}" GOPROXY="$base" GOSUMDB=off GOMODCACHE="$run/gomodcache" GOCACHE="$run/gocache" \
 			go mod download "example.com/trial@$v" ;;
+	rubygems)
+		printf 'source "https://rubygems.org"\ngem "trial", "= %s"\n' "$v" >Gemfile
+		mkdir -p "$run/bundle-cfg"
+		cp "$dir/config" "$run/bundle-cfg/config"
+		"${clean[@]}" BUNDLE_APP_CONFIG="$run/bundle-cfg" BUNDLE_USER_CACHE="$run/cache" \
+			BUNDLE_USER_CONFIG=/dev/null BUNDLE_USER_PLUGIN="$run/plugin" \
+			BUNDLE_PATH="$run/vendor/bundle" BUNDLE_DISABLE_SHARED_GEMS=true \
+			BUNDLE_RETRY=0 \
+			bundle install --gemfile "$run/Gemfile" ;;
 	docker)
 		image=${base#*://}/team/trial:$v
 		if docker image inspect "$image" >/dev/null 2>&1; then exit 2; fi
@@ -210,6 +227,7 @@ verify() {
 	maven) test -s "$run/repo/test/trial/$v/trial-$v.pom" ;;
 	dotnet) test "$(restored "$run/project" trial)" = "$v" ;;
 	go) test -s "$run/gomodcache/cache/download/example.com/trial/@v/$v.zip" ;;
+	rubygems) grep -Fxq "TRIAL_VERSION = \"$v\"" "$run"/vendor/bundle/ruby/*/gems/trial-"$v"/lib/trial.rb ;;
 	docker) grep -Fq "Digest: $(version "$v")" "$run/output" ;;
 	helm) cmp "$v.layer" "$run/trial-$v.tgz" ;;
 	esac
@@ -253,12 +271,13 @@ attempt() {
 	if [ "$phase" = deny ]; then
 		test "$rc" != 0
 		case $client in
-		npm|pip|dotnet)
+		npm|pip|dotnet|rubygems)
 			audit_read filtered "$v"
 			case $client in
 			npm) path=trial/-/trial-$v.tgz ;;
 			pip) path=files/trial/trial-$v-py3-none-any.whl ;;
 			dotnet) path=v3-flatcontainer/trial/$v/trial.$v.nupkg ;;
+			rubygems) path=gems/trial-$v.gem ;;
 			esac
 			test "$(curl -sS -L --cacert "$cert" -u "runner:$(token runner)" -o /dev/null -w '%{http_code}' "$edge/pilot/$path")" = 403
 			tail -n "+$((lines+1))" requests >"$run/requests" ;;

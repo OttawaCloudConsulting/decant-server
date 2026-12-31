@@ -23,6 +23,7 @@ import (
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/npm"
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/nuget"
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/pypi"
+	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/rubygems"
 	"github.com/OttawaCloudConsulting/decant-server/internal/api"
 	"github.com/OttawaCloudConsulting/decant-server/internal/audit"
 	"github.com/OttawaCloudConsulting/decant-server/internal/cache"
@@ -89,11 +90,12 @@ func version() string {
 
 // Registry repositories share /v2/ and bypass the package adapters.
 var adapters = map[core.Ecosystem]adapter.Adapter{
-	core.NPM:   npm.Adapter{},
-	core.PyPI:  pypi.Adapter{},
-	core.Maven: maven.Adapter{},
-	core.NuGet: nuget.Adapter{},
-	core.Go:    gomod.Adapter{},
+	core.NPM:      npm.Adapter{},
+	core.PyPI:     pypi.Adapter{},
+	core.Maven:    maven.Adapter{},
+	core.NuGet:    nuget.Adapter{},
+	core.Go:       gomod.Adapter{},
+	core.RubyGems: rubygems.Adapter{},
 }
 
 var findingsMetrics = expvar.NewMap("findings")

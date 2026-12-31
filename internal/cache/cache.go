@@ -135,8 +135,11 @@ type Cache struct {
 	allowLocalHash map[core.RepoID]bool
 	redirects      map[core.RepoID][]string
 	docs           group[adapter.RawDocument]
+	streams        group[MetadataStream]
 	fills          group[Entry]
 	metaBlobs      metaBlobCache
+	metaRows       metaRowCache
+	artifactRows   artifactRowCache
 	catalogEpoch   atomic.Uint64
 }
 
@@ -212,6 +215,13 @@ type Entry struct {
 
 // Lookup finds a cached artifact and the version recorded for it when it was first fetched.
 func (c *Cache) Lookup(ctx context.Context, repo core.RepoID, key core.ArtifactKey) (Entry, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return Entry{}, false, err
+	}
+	if e, ok := c.artifactRows.get(c.db, repo, key); ok {
+		return e, true, nil
+	}
+	epBefore := c.db.Epoch(artifactEpochKey)
 	e := Entry{Repo: repo, Key: key}
 	var found bool
 	err := c.db.Read(ctx, func(tx store.Tx) error {
@@ -234,6 +244,7 @@ func (c *Cache) Lookup(ctx context.Context, repo core.RepoID, key core.ArtifactK
 	if err != nil || !found {
 		return Entry{}, false, err
 	}
+	c.artifactRows.putFromRead(c.db, epBefore, repo, key, e)
 	return e, true, nil
 }
 
@@ -370,16 +381,27 @@ func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey
 	if err != nil {
 		return Entry{}, err
 	}
+	catalogEpochBefore := c.catalogEpoch.Load()
 	e := Entry{Repo: repo, Key: key, Version: at.Version, Blob: d, Size: n, Integrity: integrity, Fetched: time.Now()}
+	var inserted bool
 	err = c.db.Write(ctx, func(tx store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO cache_artifact
+		res, err := tx.Exec(`INSERT INTO cache_artifact
 			(repo, key, version, version_digest, blob, size, integrity_alg, integrity, fetched_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo, key) DO NOTHING`,
 			repo, key, e.Version.Version, e.Version.Digest, d.String(), n, e.Integrity.Algorithm, e.Integrity.Digest, e.Fetched.UnixNano())
-		return err
+		if err != nil {
+			return err
+		}
+		if rows, _ := res.RowsAffected(); rows > 0 {
+			inserted = true
+		}
+		return nil
 	})
 	if err != nil {
 		return Entry{}, err
+	}
+	if inserted {
+		c.artifactRows.putFromWrite(c.db, catalogEpochBefore, &c.catalogEpoch, repo, key, e)
 	}
 	return e, nil
 }
@@ -637,6 +659,7 @@ func copyBodySized(dst io.Writer, src io.Reader, sizeHint int64) (int64, error) 
 // WaitIdle drains detached fetches after all callers have stopped.
 func (c *Cache) WaitIdle() {
 	c.docs.active.Wait()
+	c.streams.active.Wait()
 	c.fills.active.Wait()
 }
 
@@ -660,8 +683,88 @@ func (c *Cache) ClearCatalog(ctx context.Context, clearScans func(store.Tx) erro
 		return nil
 	})
 	if err == nil {
-		c.metaBlobs.clear()
 		c.catalogEpoch.Add(1)
+		c.metaBlobs.clear()
+		c.metaRows.invalidate(c.db)
+		c.artifactRows.invalidate(c.db)
 	}
 	return err
+}
+
+const (
+	artifactEpochKey        = "cache_artifact"
+	maxArtifactCacheEntries = 4096
+)
+
+type artifactRowKey struct {
+	repo core.RepoID
+	key  core.ArtifactKey
+}
+
+type artifactRowCache struct {
+	mu    sync.RWMutex
+	epoch uint64
+	items map[artifactRowKey]Entry
+}
+
+func (ac *artifactRowCache) get(db *store.DB, repo core.RepoID, key core.ArtifactKey) (Entry, bool) {
+	if db.Closed() {
+		return Entry{}, false
+	}
+	ep := db.Epoch(artifactEpochKey)
+	ac.mu.RLock()
+	if ac.epoch == ep {
+		e, ok := ac.items[artifactRowKey{repo: repo, key: key}]
+		ac.mu.RUnlock()
+		return e, ok
+	}
+	ac.mu.RUnlock()
+	return Entry{}, false
+}
+
+func (ac *artifactRowCache) putFromRead(db *store.DB, epBefore uint64, repo core.RepoID, key core.ArtifactKey, e Entry) {
+	if db.Closed() || db.Epoch(artifactEpochKey) != epBefore {
+		return
+	}
+	ac.mu.Lock()
+	if db.Epoch(artifactEpochKey) == epBefore {
+		if ac.items == nil || ac.epoch != epBefore {
+			ac.items = make(map[artifactRowKey]Entry, 64)
+			ac.epoch = epBefore
+		} else if len(ac.items) >= maxArtifactCacheEntries {
+			clear(ac.items)
+		}
+		ac.items[artifactRowKey{repo: repo, key: key}] = e
+	}
+	ac.mu.Unlock()
+}
+
+func (ac *artifactRowCache) putFromWrite(db *store.DB, catalogEpochBefore uint64, catalogEpoch *atomic.Uint64, repo core.RepoID, key core.ArtifactKey, e Entry) {
+	ac.mu.Lock()
+	newEp := db.BumpEpoch(artifactEpochKey)
+	if catalogEpoch.Load() != catalogEpochBefore {
+		clear(ac.items)
+		ac.epoch = newEp
+		ac.mu.Unlock()
+		return
+	}
+	if ac.items == nil || ac.epoch+1 != newEp {
+		ac.items = make(map[artifactRowKey]Entry, 64)
+	} else if len(ac.items) >= maxArtifactCacheEntries {
+		clear(ac.items)
+	}
+	ac.epoch = newEp
+	k := artifactRowKey{repo: repo, key: key}
+	if _, exists := ac.items[k]; !exists {
+		ac.items[k] = e
+	}
+	ac.mu.Unlock()
+}
+
+func (ac *artifactRowCache) invalidate(db *store.DB) {
+	ac.mu.Lock()
+	newEp := db.BumpEpoch(artifactEpochKey)
+	clear(ac.items)
+	ac.epoch = newEp
+	ac.mu.Unlock()
 }

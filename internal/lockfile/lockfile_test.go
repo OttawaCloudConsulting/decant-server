@@ -231,6 +231,7 @@ func TestCycloneDXShapes(t *testing.T) {
 			{"type": "library", "name": "Newtonsoft.Json", "version": "13.0.1", "purl": "pkg:nuget/Newtonsoft.Json@13.0.1",
 				"components": [{"type": "library", "name": "typing_extensions", "purl": "pkg:pypi/typing-extensions@4.12.2"}]},
 			{"type": "library", "name": "x", "purl": "pkg:golang/github.com/o/x@v1.0.0"},
+			{"type": "library", "name": "g", "purl": "pkg:gem/rexml@3.4.1"},
 			{"type": "library", "name": "u", "purl": "pkg:generic/x@1.0.0"},
 			{"type": "library", "name": "y", "purl": "pkg:npm/y"},
 			{"type": "library", "name": "z", "purl": "npm/z@1.0.0"},
@@ -246,6 +247,7 @@ func TestCycloneDXShapes(t *testing.T) {
 		{Where: "pkg:nuget/Newtonsoft.Json@13.0.1", Ecosystem: core.NuGet, Name: "Newtonsoft.Json", Version: "13.0.1"},
 		{Where: "pkg:pypi/typing-extensions@4.12.2", Ecosystem: core.PyPI, Name: "typing-extensions", Version: "4.12.2"},
 		{Where: "pkg:golang/github.com/o/x@v1.0.0", Ecosystem: core.Go, Name: "github.com/o/x", Version: "v1.0.0"},
+		{Where: "pkg:gem/rexml@3.4.1", Ecosystem: core.RubyGems, Name: "rexml", Version: "3.4.1"},
 		{Where: "pkg:npm/%40babel/core@7.26.0?vcs_url=x#lib", Ecosystem: core.NPM, Name: "@babel/core", Version: "7.26.0"},
 		{Where: "pkg://npm/slash@3.0.0", Ecosystem: core.NPM, Name: "slash", Version: "3.0.0"},
 	}

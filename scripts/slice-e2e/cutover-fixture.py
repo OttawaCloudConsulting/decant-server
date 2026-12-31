@@ -89,6 +89,7 @@ def registry(version):
 npm = {}
 wheels = []
 releases = {}
+ruby_info_lines = []
 for v in versions:
     if client == "npm":
         path = f"/trial/-/trial-{v}.tgz"
@@ -161,6 +162,62 @@ for v in versions:
         )
         files[f"/example.com/trial/@v/{gv}.mod"] = mod.encode()
         files[f"/example.com/trial/@v/{gv}.zip"] = z
+    elif client == "rubygems":
+        data_gz = gzip.compress(
+            tar("lib/trial.rb", f'TRIAL_VERSION = "{v}"\n'.encode()), mtime=0
+        )
+        metadata_yaml = (
+            "--- !ruby/object:Gem::Specification\n"
+            "name: trial\n"
+            "version: !ruby/object:Gem::Version\n"
+            f"  version: {v}\n"
+            "platform: ruby\n"
+            "authors:\n- Example\n"
+            "date: 2026-01-01 00:00:00.000000000 Z\n"
+            "dependencies: []\n"
+            "files:\n- lib/trial.rb\n"
+            "licenses:\n- MIT\n"
+            "require_paths:\n- lib\n"
+            "required_ruby_version: !ruby/object:Gem::Requirement\n"
+            "  requirements:\n"
+            '  - - ">="\n'
+            "    - !ruby/object:Gem::Version\n"
+            "      version: '0'\n"
+            "required_rubygems_version: !ruby/object:Gem::Requirement\n"
+            "  requirements:\n"
+            '  - - ">="\n'
+            "    - !ruby/object:Gem::Version\n"
+            "      version: '0'\n"
+            "rubygems_version: 3.6.7\n"
+            "specification_version: 4\n"
+            "summary: trial\n"
+        ).encode()
+        metadata_gz = gzip.compress(metadata_yaml, mtime=0)
+        checksums_yaml = (
+            "---\n"
+            "SHA256:\n"
+            f"  metadata.gz: {hashlib.sha256(metadata_gz).hexdigest()}\n"
+            f"  data.tar.gz: {hashlib.sha256(data_gz).hexdigest()}\n"
+            "SHA512:\n"
+            f"  metadata.gz: {hashlib.sha512(metadata_gz).hexdigest()}\n"
+            f"  data.tar.gz: {hashlib.sha512(data_gz).hexdigest()}\n"
+        ).encode()
+        checksums_gz = gzip.compress(checksums_yaml, mtime=0)
+        gem_out = io.BytesIO()
+        with tarfile.open(fileobj=gem_out, mode="w") as archive:
+            for member_name, member_bytes in (
+                ("metadata.gz", metadata_gz),
+                ("data.tar.gz", data_gz),
+                ("checksums.yaml.gz", checksums_gz),
+            ):
+                entry = tarfile.TarInfo(member_name)
+                entry.size = len(member_bytes)
+                archive.addfile(entry, io.BytesIO(member_bytes))
+        gem_bytes = gem_out.getvalue()
+        files[f"/gems/trial-{v}.gem"] = gem_bytes
+        ruby_info_lines.append(
+            f"{v} |checksum:{hashlib.sha256(gem_bytes).hexdigest()}\n"
+        )
     else:
         registry(v)
 
@@ -187,6 +244,12 @@ files["/example.com/trial/@v/list"] = "".join(f"v{v}\n" for v in versions).encod
 files["/example.com/trial/@latest"] = encode(
     {"Version": f"v{versions[-1]}", "Time": "2026-01-01T00:00:00Z"}
 )
+ruby_info = ("---\n" + "".join(ruby_info_lines)).encode()
+files["/info/trial"] = ruby_info
+files["/names"] = b"---\ntrial\n"
+files["/versions"] = (
+    f"created_at: 2026-01-01T00:00:00Z\n---\ntrial {','.join(versions)} {hashlib.md5(ruby_info).hexdigest()}\n"
+).encode()
 files["/v2/"] = b"{}"
 
 
@@ -235,6 +298,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         mime = "application/json"
         if path.startswith("/simple/"):
             mime = "application/vnd.pypi.simple.v1+json"
+        elif path in ("/names", "/versions") or path.startswith("/info/"):
+            mime = "text/plain; charset=utf-8"
+            b64 = base64.b64encode(hashlib.sha256(data).digest()).decode()
+            self.send_header("Repr-Digest", f"sha-256=:{b64}:")
+            self.send_header("ETag", f'"{hashlib.md5(data).hexdigest()}"')
+        elif path.endswith(".gem"):
+            mime = "application/octet-stream"
         if "/manifests/" in path:
             mime = "application/vnd.oci.image.manifest.v1+json"
             self.send_header("Docker-Content-Digest", digest(data))

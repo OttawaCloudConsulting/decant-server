@@ -21,7 +21,14 @@ type component struct {
 }
 
 // purlTypes maps each package URL type that decant checks to its ecosystem.
-var purlTypes = map[string]core.Ecosystem{"npm": core.NPM, "pypi": core.PyPI, "maven": core.Maven, "nuget": core.NuGet, "golang": core.Go}
+var purlTypes = map[string]core.Ecosystem{
+	"npm":    core.NPM,
+	"pypi":   core.PyPI,
+	"maven":  core.Maven,
+	"nuget":  core.NuGet,
+	"golang": core.Go,
+	"gem":    core.RubyGems,
+}
 
 // parseCycloneDX reads every component, nested ones included, in document order, by its package
 // URL, because a component's name is not always the package's: npm's scope, Maven's group and an

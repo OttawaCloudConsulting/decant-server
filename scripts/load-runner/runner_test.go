@@ -153,3 +153,50 @@ func TestMetadataBenchFormatAndDriftDetection(t *testing.T) {
 		}
 	}
 }
+
+func TestParseGemfileLockAndVerifyRubyVendorCache(t *testing.T) {
+	lockPath := filepath.Join("..", "slice-e2e", "lockfiles", "ruby-load", "Gemfile.lock")
+	specs, err := parseGemfileLock(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unique := map[string]bool{}
+	hasPlat := false
+	for _, s := range specs {
+		unique[s.Name] = true
+		if s.Platform != "" {
+			hasPlat = true
+		}
+	}
+	if len(unique) < 100 {
+		t.Fatalf("ruby-load unique gems = %d, want >= 100", len(unique))
+	}
+	if !hasPlat {
+		t.Fatalf("ruby-load Gemfile.lock has no platform-specific specs")
+	}
+
+	// Verify vendor/cache byte + audit verification catches mismatches.
+	cacheDir := t.TempDir()
+	good := []byte("gem-payload-ok")
+	sum := sha256.Sum256(good)
+	artifacts := []ExpectedAsset{{
+		Module:   "rexml",
+		Version:  "3.4.2",
+		Filename: "rexml-3.4.2.gem",
+		Path:     "/gems/rexml-3.4.2.gem",
+		Size:     int64(len(good)),
+		SHA256:   hex.EncodeToString(sum[:]),
+	}}
+	if _, err := verifyRubyVendorCache(cacheDir, "", artifacts); err == nil {
+		t.Fatal("expected error for empty vendor/cache")
+	}
+	os.WriteFile(filepath.Join(cacheDir, "rexml-3.4.2.gem"), []byte("bad"), 0o644)
+	if _, err := verifyRubyVendorCache(cacheDir, "", artifacts); err == nil {
+		t.Fatal("expected error for corrupted gem")
+	}
+	os.WriteFile(filepath.Join(cacheDir, "rexml-3.4.2.gem"), good, 0o644)
+	pulled, err := verifyRubyVendorCache(cacheDir, "", artifacts)
+	if err != nil || len(pulled) != 1 {
+		t.Fatalf("valid vendor/cache failed: pulled=%d err=%v", len(pulled), err)
+	}
+}

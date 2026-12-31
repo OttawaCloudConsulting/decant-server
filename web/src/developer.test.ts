@@ -314,26 +314,33 @@ test('setup snippets match the gateway host, keep the token in the password and 
   assert.match(goSnippet, /machine %s login %s password %s.*gw\.example:8443.*__token__.*\$DECANT_TOKEN.*>> ~\/\.netrc/)
   assert.match(goSnippet, /export GOPROXY="https:\/\/gw\.example:8443\/decant\/go-public\/"/)
   assert.doesNotMatch(goSnippet, /GOPROXY="[^"]*DECANT_TOKEN/)
-  for (const eco of ['npm', 'pypi', 'maven', 'nuget', 'go']) {
+  const rubySnippet = snippet('rubygems', 'rubygems-public', gw)?.text ?? ''
+  assert.match(rubySnippet, /bundle config set --local mirror\.https:\/\/rubygems\.org "https:\/\/gw\.example:8443\/decant\/rubygems-public\/"/)
+  assert.match(rubySnippet, /bundle config set --local "https:\/\/gw\.example:8443\/decant\/rubygems-public\/" "__token__:\$DECANT_TOKEN"/)
+  assert.match(rubySnippet, /gem install <gem> --clear-sources --source "https:\/\/__token__:\$\{DECANT_TOKEN\}@gw\.example:8443\/decant\/rubygems-public\/"/)
+  assert.doesNotMatch(rubySnippet, /Gemfile/)
+  for (const eco of ['npm', 'pypi', 'maven', 'nuget', 'go', 'rubygems']) {
     for (const bad of ['', 'ftp://gw.example/', 'not a url']) assert.equal(snippet(eco, 'r', bad), null)
   }
   const repositories = [
     { id: 'maven-central', ecosystem: 'maven' }, { id: 'npm-public', ecosystem: 'npm' }, { id: 'nuget-private', ecosystem: 'nuget' },
     { id: 'nuget-public', ecosystem: 'nuget' }, { id: 'pypi-public', ecosystem: 'pypi' }, { id: 'go-public', ecosystem: 'go' },
+    { id: 'rubygems-public', ecosystem: 'rubygems' },
   ]
   const configured = snippets({ gateway_url: 'http://127.0.0.1:19310', repositories })
   const sections = nodes(configured).filter(n => n.attrs['data-ecosystem'])
   assert.deepEqual(sections.map(s => [s.attrs['data-ecosystem'], nodes(s).filter(n => n.tag === 'pre').length]),
-    [['npm', 1], ['pypi', 1], ['maven', 1], ['nuget', 2], ['go', 1]])
+    [['npm', 1], ['pypi', 1], ['maven', 1], ['nuget', 2], ['go', 1], ['rubygems', 1]])
   assert.match(text(configured), /keep 127\.0\.0\.1:19310 exactly.*localhost and 127\.0\.0\.1 are different/)
   assert.match(text(configured), /pip sends the token as the password/)
   assert.match(text(configured), /mvn sends credentials only after a 401.*preemptiveAuth/)
   assert.match(text(configured), /dotnet sends credentials only after a 401.*requires a token/)
   assert.match(text(configured), /Go reads credentials from ~\/\.netrc \(_netrc on Windows\) for HTTPS proxies only/)
+  assert.match(text(configured), /Bundler stores per-host credentials in \.bundle\/config/)
   assert.ok(nodes(configured).filter(n => n.attrs['data-copy']).every(b => nodes(configured).some(n => n.attrs.id === b.attrs['data-copy'])))
-  assert.match(text(snippets({ gateway_url: 'https://gw.example', repositories: [] })), /No npm repository is configured.*No NuGet repository is configured.*No Go repository is configured/)
+  assert.match(text(snippets({ gateway_url: 'https://gw.example', repositories: [] })), /No npm repository is configured.*No NuGet repository is configured.*No Go repository is configured.*No RubyGems repository is configured/)
   const unset = snippets({ gateway_url: '', repositories })
-  assert.match(text(unset), /gateway_url\) is not configured.*npm, pip, Maven, NuGet or Go/)
+  assert.match(text(unset), /gateway_url\) is not configured.*npm, pip, Maven, NuGet, Go or RubyGems/)
   assert.equal(nodes(unset).filter(n => n.tag === 'pre').length, 0)
   assert.doesNotMatch(text(unset), /DECANT_TOKEN|127\.0\.0\.1|localhost/)
 })

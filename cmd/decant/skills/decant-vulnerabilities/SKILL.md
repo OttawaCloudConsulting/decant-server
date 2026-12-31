@@ -11,7 +11,7 @@ Constant: `SCAN_WAIT` = 2 minutes.
 
 ## 1. Collect
 
-**Classify sources first, locally.** Work out where each resolved dependency and image came from before sending anything. Send only entries resolved from the public registries Decant proxies: npm, PyPI, Maven Central, NuGet, Go module proxy and Docker Hub. List every git, file, link, workspace, private-registry and unknown-origin entry as "not verified" and never send it. If the project configures another index, repository or source and you cannot tell which one served an entry, its origin is unknown.
+**Classify sources first, locally.** Work out where each resolved dependency and image came from before sending anything. Send only entries resolved from the public registries Decant proxies: npm, PyPI, Maven Central, NuGet, Go module proxy, RubyGems and Docker Hub. List every git, file, link, workspace, private-registry and unknown-origin entry as "not verified" and never send it. If the project configures another index, repository or source and you cannot tell which one served an entry, its origin is unknown.
 
 **Current graph.** Get the exact resolved version of every remaining entry and note whether it is direct (declared in the project's manifest), transitive or unknown.
 
@@ -20,6 +20,7 @@ Constant: `SCAN_WAIT` = 2 minutes.
 - **Maven** — run `mvn dependency:list`.
 - **NuGet** — run `dotnet list package --include-transitive`. If restore reports NU1603, also check the requested version that NuGet skipped, provided its public origin is clear. Report its findings separately from the resolved graph and apply the chosen fix level to the declared minimum.
 - **Go** — run `go list -m all` (or `go list -m -json all` to check direct vs indirect and exclude local replace targets and private modules under `GOPRIVATE`). Skip the main module and the Go toolchain itself.
+- **RubyGems** — read `Gemfile.lock` (each `GEM` section whose `remote:` is `https://rubygems.org/` or Decant; exclude `GIT`, `PATH` and private `remote:` sections) or run `bundle list` and compare with the `Gemfile` to mark direct vs transitive gems. Strip any platform suffix (such as `-x86_64-linux-gnu`) from the version.
 - **Docker** — take each image's `sha256:...` digest: its platform manifest, or the multi-architecture index that was pulled through Decant. `docker image inspect --format '{{json .RepoDigests}}' IMAGE` prints it.
 
 Send them as a `versions` list with `POST http://127.0.0.1:4874/-/decant/v1/check` and the header `Content-Type: application/json`:
@@ -32,6 +33,7 @@ Send them as a `versions` list with `POST http://127.0.0.1:4874/-/decant/v1/chec
     {"ecosystem": "maven", "name": "group:artifact", "version": "1.2.3"},
     {"ecosystem": "nuget", "name": "Package", "version": "1.2.3"},
     {"ecosystem": "go", "name": "example.com/module", "version": "v1.2.3"},
+    {"ecosystem": "rubygems", "name": "gem-name", "version": "1.2.3"},
     {"ecosystem": "oci", "name": "library/alpine", "digest": "sha256:..."}
   ]
 }
@@ -90,7 +92,7 @@ Check every candidate version through the route. A candidate is usable only if i
 Then handle each finding by its case.
 
 - **a. Direct dependency** — take the lowest usable version at or above the current one within the project's constraints, starting from `fixed_in`. Otherwise use the rollback above. If nothing fits the constraints, including an exact pin, change the constraint minimally (levels 1 and 2: you decide; level 3: offer it).
-- **b. Transitive dependency** — upgrade the parent that pulls it in. Otherwise pin it: npm `overrides`, a pip constraints file, Maven `dependencyManagement`, a direct NuGet `PackageReference` or Central Package Management, or `go get module@version` followed by `go mod tidy`.
+- **b. Transitive dependency** — upgrade the parent that pulls it in. Otherwise pin it: npm `overrides`, a pip constraints file, Maven `dependencyManagement`, a direct NuGet `PackageReference` or Central Package Management, `go get module@version` followed by `go mod tidy`, or a `Gemfile` constraint followed by `bundle update --conservative <gem>`.
 - **c. Docker image** — propose a newer tag, pull it through Decant and check its digest. If `scanner` is `"active"` and `data` is `"pending"`, retry for up to `SCAN_WAIT`. Claim remediation only on a complete, clean result.
 - **d. No usable candidate** — at levels 1 and 2, replace the package only if the change is bounded and the build and tests then pass. A broad architectural rewrite needs the user's approval. Otherwise leave the package unchanged and record the residual risk with any mitigation the advisory lists. At level 3, propose replace, remove or accept, and wait.
 - **e. Malware** — warn immediately that its code may already have run, and recommend rotating every secret the environment can reach. Levels 1 and 2 remove or replace it. Level 3 removes it only with consent.
