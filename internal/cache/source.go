@@ -370,7 +370,7 @@ func (c *Cache) save(ctx context.Context, repo core.RepoID, key string, resp *ht
 	if resp.ContentLength > 0 && resp.ContentLength <= limit {
 		body.Grow(int(min(resp.ContentLength, 1<<20)))
 	}
-	n, err := copyBody(io.MultiWriter(staged, &body), io.LimitReader(resp.Body, limit+1))
+	n, err := copyBodySized(io.MultiWriter(staged, &body), io.LimitReader(resp.Body, limit+1), resp.ContentLength)
 	if err != nil {
 		return adapter.RawDocument{}, fmt.Errorf("%w: GET %s: %v", ErrUpstream, resp.Request.URL.Redacted(), err)
 	}

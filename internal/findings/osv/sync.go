@@ -278,7 +278,7 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 		return res, err
 	}
 	workers := min(6, runtime.GOMAXPROCS(0))
-	bra := newBufReaderAt(f, max(workers, 2), 64<<10)
+	bra := newBufReaderAt(f, max(workers, 2), 32<<10)
 	z, err := zip.NewReader(bra, size)
 	if err != nil {
 		return res, fmt.Errorf("all.zip: %w", err)
@@ -310,10 +310,16 @@ func (s *Source) load(ctx context.Context, start time.Time) (SyncResult, error) 
 		fresh  bool
 		bufIdx int
 	}
-	recsBufs := [2][]record{make([]record, chunk), make([]record, chunk)}
-	freeCh := make(chan int, 2)
-	freeCh <- 0
-	freeCh <- 1
+	numBufs := 2
+	if workers <= 2 {
+		numBufs = 1
+	}
+	var recsBufs [2][]record
+	freeCh := make(chan int, numBufs)
+	for i := range numBufs {
+		recsBufs[i] = make([]record, chunk)
+		freeCh <- i
+	}
 	workCh := make(chan writeJob, 1)
 
 	var writeErr error
@@ -553,7 +559,7 @@ func (s *Source) sweep(ctx context.Context, seen map[string]struct{}, start time
 
 var dlBufPool = sync.Pool{
 	New: func() any {
-		b := make([]byte, 256<<10)
+		b := make([]byte, 64<<10)
 		return &b
 	},
 }

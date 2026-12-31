@@ -337,7 +337,7 @@ func (c *Cache) fill(ctx context.Context, repo core.RepoID, key core.ArtifactKey
 		}
 		dst = io.MultiWriter(staged, h)
 	}
-	n, err := copyArtifact(dst, resp.Body, limit)
+	n, err := copyArtifactSized(dst, resp.Body, limit, resp.ContentLength)
 	if err != nil {
 		return Entry{}, fmt.Errorf("%w: GET %s: %v", ErrUpstream, safeURL(fetchURL), err)
 	}
@@ -576,7 +576,11 @@ func statusErr(resp *http.Response, u *url.URL) error {
 // copyArtifact stages at most limit bytes. Count one extra byte, if present,
 // to distinguish an exact fit from a longer stream without staging the excess.
 func copyArtifact(dst io.Writer, src io.Reader, limit int64) (int64, error) {
-	n, err := copyBody(dst, io.LimitReader(src, limit))
+	return copyArtifactSized(dst, src, limit, -1)
+}
+
+func copyArtifactSized(dst io.Writer, src io.Reader, limit, sizeHint int64) (int64, error) {
+	n, err := copyBodySized(dst, io.LimitReader(src, limit), sizeHint)
 	if err != nil || n < limit {
 		return n, err
 	}
@@ -587,21 +591,46 @@ func copyArtifact(dst io.Writer, src io.Reader, limit int64) (int64, error) {
 	return n + extra, err
 }
 
-// copyBody copies an upstream body through a pooled 256 KiB buffer. Against io.Copy's 32 KiB,
-// it took the copy, hash and write of a 45 MB tarball from 88 ms to 69 ms on the development Mac,
-// while pooling avoids a 256 KiB heap allocation on small metadata and artifact fetches.
-const copyBodyBufSize = 256 << 10
+// copyBodySized copies an upstream body through a size-tiered pooled buffer so
+// large tarballs keep 256 KiB throughput while concurrent small fetches avoid
+// pinning 256 KiB buffers per goroutine.
+const (
+	copyBodySmallSize = 16 << 10
+	copyBodyMedSize   = 64 << 10
+	copyBodyBufSize   = 256 << 10
+)
 
-var copyBufPool = sync.Pool{
-	New: func() any {
-		b := make([]byte, copyBodyBufSize)
-		return &b
-	},
-}
+var (
+	copySmallBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, copyBodySmallSize)
+			return &b
+		},
+	}
+	copyMedBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, copyBodyMedSize)
+			return &b
+		},
+	}
+	copyBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, copyBodyBufSize)
+			return &b
+		},
+	}
+)
 
-func copyBody(dst io.Writer, src io.Reader) (int64, error) {
-	p := copyBufPool.Get().(*[]byte)
-	defer copyBufPool.Put(p)
+func copyBodySized(dst io.Writer, src io.Reader, sizeHint int64) (int64, error) {
+	pool := &copyBufPool
+	switch {
+	case sizeHint >= 0 && sizeHint <= copyBodySmallSize:
+		pool = &copySmallBufPool
+	case sizeHint > copyBodySmallSize && sizeHint <= copyBodyBufSize:
+		pool = &copyMedBufPool
+	}
+	p := pool.Get().(*[]byte)
+	defer pool.Put(p)
 	return io.CopyBuffer(dst, src, *p)
 }
 
