@@ -615,7 +615,7 @@ func (c *Cache) saveStream(ctx context.Context, repo core.RepoID, key string, re
 		return MetadataStream{}, err
 	}
 	defer staged.Abort()
-	n, err := copyBody(staged, io.LimitReader(resp.Body, limit+1))
+	n, err := copyBodySized(staged, io.LimitReader(resp.Body, limit+1), resp.ContentLength)
 	if err != nil {
 		return MetadataStream{}, fmt.Errorf("%w: GET %s: %v", ErrUpstream, resp.Request.URL.Redacted(), err)
 	}
