@@ -3,6 +3,7 @@
 package main
 
 import (
+	"crypto/sha1"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -358,5 +359,76 @@ func TestCargoOSVSnapshotHandlerAllowList(t *testing.T) {
 		if tc.code == http.StatusOK && rec.Body.String() != tc.body {
 			t.Errorf("GET %s: body = %q, want %q", tc.path, rec.Body.String(), tc.body)
 		}
+	}
+}
+
+func TestComposerReplayAndVerification(t *testing.T) {
+	zipBytes := []byte("PK\x03\x04composer-test-zip")
+	sum := sha256.Sum256(zipBytes)
+	hexSum := hex.EncodeToString(sum[:])
+
+	dir := t.TempDir()
+	rp := newComposerRecordingProxy("https://repo.packagist.org", dir)
+	if err := writeRecordedFile(filepath.Join(dir, "files", "pkgjson"), relativizePackagesJSON([]byte(`{"packages":[],"metadata-url":"https://repo.packagist.org/p2/%package%.json","security-advisories":{"metadata":true,"api-url":"https://packagist.org/api/security-advisories/"},"filter":{"metadata":true,"summary-url":"https://repo.packagist.org/lists/all/summary.json"}}`))); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecordedFile(filepath.Join(dir, "redirect", hexSum), zipBytes); err != nil {
+		t.Fatal(err)
+	}
+	rp.files["/packages.json"] = RecordedFile{Path: "/packages.json", ContentType: "application/json", LocalFile: "files/pkgjson"}
+	rp.codeload["/php-fig/log/legacy.zip/abc123"] = RecordedFile{
+		Path:         "/codeload/php-fig/log/legacy.zip/abc123",
+		ContentType:  "application/zip",
+		RedirectTo:   "https://codeload.github.com/php-fig/log/legacy.zip/abc123",
+		RedirectFile: "redirect/" + hexSum,
+		Size:         int64(len(zipBytes)),
+		SHA256:       hexSum,
+	}
+	arts := []ExpectedAsset{{Module: "psr/log", Version: "3.0.2", Path: "abc123.zip", Size: int64(len(zipBytes)), SHA256: hexSum}}
+	if _, err := rp.writeManifest(arts); err != nil {
+		t.Fatal(err)
+	}
+
+	rc, err := StartComposerReplay(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+
+	// ~dev.json returns 404 without incrementing UnexpectedHits.
+	resp, err := http.Get(rc.UpstreamServer.URL + "/p2/psr/log~dev.json")
+	if err != nil || resp.StatusCode != 404 {
+		t.Fatalf("~dev.json: %v %d", err, resp.StatusCode)
+	}
+	resp.Body.Close()
+	if rc.UnexpectedHits.Load() != 0 {
+		t.Fatalf("~dev.json counted as unexpected hit")
+	}
+
+	resp2, err := http.Get(rc.RedirectServer.URL + "/php-fig/log/legacy.zip/abc123")
+	if err != nil || resp2.StatusCode != 200 {
+		t.Fatalf("archive replay: %v", err)
+	}
+	got, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if string(got) != string(zipBytes) {
+		t.Fatalf("archive bytes mismatch")
+	}
+
+	// Verify verifyComposerInstall catches missing/mismatched files and accepts matching ones.
+	work := t.TempDir()
+	cacheDir := t.TempDir()
+	distURL := "http://127.0.0.1:4874/composer/dist/psr/log/3.0.2/abc123.zip"
+	os.WriteFile(filepath.Join(work, "composer.lock"), []byte(`{"packages":[{"name":"psr/log","version":"3.0.2","dist":{"type":"zip","url":"`+distURL+`"}}]}`), 0o600)
+	if err := verifyComposerInstall(work, cacheDir, arts); err == nil {
+		t.Fatal("expected error for missing vendor/cache")
+	}
+	os.MkdirAll(filepath.Join(work, "vendor", "psr", "log"), 0o755)
+	uSum := sha1.Sum([]byte(distURL))
+	cacheFile := filepath.Join(cacheDir, "files", "psr", "log", hex.EncodeToString(uSum[:])+".zip")
+	os.MkdirAll(filepath.Dir(cacheFile), 0o755)
+	os.WriteFile(cacheFile, zipBytes, 0o600)
+	if err := verifyComposerInstall(work, cacheDir, arts); err != nil {
+		t.Fatalf("valid composer install rejected: %v", err)
 	}
 }

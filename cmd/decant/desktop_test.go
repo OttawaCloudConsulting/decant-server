@@ -52,7 +52,7 @@ func TestDesktopMenu(t *testing.T) {
 func TestDesktopDefaults(t *testing.T) {
 	cfg, err := desktopConfig(t.TempDir(), desktopPort)
 	if err != nil || cfg.Listen.Gateway != "127.0.0.1:4874" || cfg.GatewayURL != "http://"+cfg.Listen.Gateway ||
-		cfg.Listen.API != "" || cfg.Listen.Debug != "" || len(cfg.Repositories) != 8 {
+		cfg.Listen.API != "" || cfg.Listen.Debug != "" || len(cfg.Repositories) != 9 {
 		t.Fatalf("desktop defaults: %+v, %v", cfg, err)
 	}
 	for _, port := range []int{-1, 0, 65536} {
@@ -376,6 +376,7 @@ func TestDesktopAgentSkill(t *testing.T) {
 			"http://127.0.0.1:15432/go/",
 			"http://127.0.0.1:15432/rubygems/",
 			"sparse+http://127.0.0.1:15432/cargo/",
+			"http://127.0.0.1:15432/composer/",
 			"docker pull 127.0.0.1:15432/images/library/",
 		},
 		"decant-vulnerabilities": {"POST http://127.0.0.1:15432/-/decant/v1/check"},

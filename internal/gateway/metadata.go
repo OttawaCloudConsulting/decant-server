@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter"
 	"github.com/OttawaCloudConsulting/decant-server/internal/audit"
@@ -39,7 +40,7 @@ func (g *gateway) metadata(w http.ResponseWriter, r *http.Request, c *call) {
 		return
 	}
 	baseURL, baseStr := g.baseWithString(r, c.repo)
-	resp, tag, err := g.renderMetadata(entry, idx, versions, baseURL, baseStr, pd)
+	resp, tag, err := g.renderMetadata(c.repo, entry, idx, versions, baseURL, baseStr, pd)
 	if errors.Is(err, adapter.ErrAllWithheld) {
 		if ev, ok := filtered(c, pd); ok {
 			if _, err := g.rec.Record(r.Context(), ev); err != nil {
@@ -86,7 +87,7 @@ type unchangedDigester interface {
 	UnchangedDigest(body []byte) ([32]byte, bool)
 }
 
-func (g *gateway) renderMetadata(entry *indexCacheEntry, idx adapter.Index, versions []core.VersionRef, baseURL *url.URL, baseStr string, pd core.PackageDecisions) (core.Response, string, error) {
+func (g *gateway) renderMetadata(repo core.RepoID, entry *indexCacheEntry, idx adapter.Index, versions []core.VersionRef, baseURL *url.URL, baseStr string, pd core.PackageDecisions) (core.Response, string, error) {
 	if entry != nil {
 		if resp, tag, ok := entry.lookupRendered(baseStr, pd.Decisions); ok {
 			return resp, tag, nil
@@ -108,6 +109,9 @@ func (g *gateway) renderMetadata(entry *indexCacheEntry, idx adapter.Index, vers
 				return warnMemo.format(d), true
 			}
 			return "", false
+		},
+		ArtifactSource: func(raw string) (string, bool) {
+			return g.cache.ArtifactSource(repo, raw)
 		},
 	})
 	if err != nil {
@@ -220,6 +224,13 @@ type recordingSource struct {
 	prefetched []recordedRead
 	deps       []indexDep
 	totalBytes int64
+}
+
+func (r *recordingSource) ArtifactSource(raw string) (string, bool) {
+	if c, ok := r.base.(adapter.ArtifactSourceChecker); ok {
+		return c.ArtifactSource(raw)
+	}
+	return "", false
 }
 
 func (r *recordingSource) Read(ctx context.Context, ref core.UpstreamRef) (adapter.RawDocument, error) {
@@ -481,14 +492,18 @@ func decisionViewEqual(rv *renderedView, ds []core.Decision) bool {
 }
 
 type indexCache struct {
-	mu    sync.Mutex
-	items map[indexCacheKey]*indexCacheEntry
-	head  *indexCacheEntry
-	tail  *indexCacheEntry
-	bytes int64
+	hasItems atomic.Bool
+	mu       sync.Mutex
+	items    map[indexCacheKey]*indexCacheEntry
+	head     *indexCacheEntry
+	tail     *indexCacheEntry
+	bytes    int64
 }
 
 func (ic *indexCache) get(k indexCacheKey) *indexCacheEntry {
+	if !ic.hasItems.Load() {
+		return nil
+	}
 	ic.mu.Lock()
 	e := ic.items[k]
 	if e != nil && e != ic.head {
@@ -522,6 +537,7 @@ func (ic *indexCache) put(k indexCacheKey, e *indexCacheEntry) {
 	ic.items[k] = e
 	ic.pushFront(e)
 	ic.bytes += e.size
+	ic.hasItems.Store(true)
 }
 
 func (ic *indexCache) unlink(e *indexCacheEntry) {
@@ -594,6 +610,13 @@ func writeMetadataTag(w http.ResponseWriter, r *http.Request, resp core.Response
 type source struct {
 	adapter.MetadataSource
 	err error
+}
+
+func (s *source) ArtifactSource(raw string) (string, bool) {
+	if c, ok := s.MetadataSource.(adapter.ArtifactSourceChecker); ok {
+		return c.ArtifactSource(raw)
+	}
+	return "", false
 }
 
 func (s *source) Read(ctx context.Context, ref core.UpstreamRef) (adapter.RawDocument, error) {

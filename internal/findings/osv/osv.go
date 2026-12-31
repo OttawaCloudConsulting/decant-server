@@ -47,6 +47,7 @@ var dirs = map[core.Ecosystem]string{
 	core.Go:       "Go",
 	core.RubyGems: "RubyGems",
 	core.Cargo:    "crates.io",
+	core.Composer: "Packagist",
 }
 
 type Config struct {

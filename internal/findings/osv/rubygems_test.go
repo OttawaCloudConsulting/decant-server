@@ -149,6 +149,10 @@ func TestBulkAndPollStoreIdenticalSets(t *testing.T) {
 		{dir: "crates.io", pkg: "risc0-zkvm", bound: "1", stored: "1.0.0"},
 		{dir: "crates.io", pkg: "risc0-zkvm", bound: "0.9-rc.1", stored: "0.9.0-rc.1"},
 		{dir: "crates.io", pkg: "risc0-zkvm", bound: "0.09", stored: "0.09"},
+		{dir: "Packagist", pkg: "vendor/pkg", bound: "1.2", stored: "1.2"},
+		{dir: "Packagist", pkg: "vendor/pkg", bound: "v1", stored: "v1"},
+		{dir: "Packagist", pkg: "vendor/pkg", bound: "2.10-RC2", stored: "2.10-RC2"},
+		{dir: "Packagist", pkg: "vendor/pkg", bound: "1.0.x-dev", stored: "1.0.x-dev"},
 		{dir: "RubyGems", pkg: "rexml", bound: "1.2", stored: "1.2"},
 		{dir: "RubyGems", pkg: "rexml", bound: "3.0.0.pre1", stored: "3.0.0.pre1"},
 		{dir: "npm", pkg: "left-pad", bound: "1.2", stored: "1.2"},
@@ -164,6 +168,16 @@ func TestBulkAndPollStoreIdenticalSets(t *testing.T) {
 		{
 			dir: "crates.io", pkg: "remove-dir-all", stored: "0.8.0",
 			affected: `{"package":{"ecosystem":"crates.io","name":"Remove_Dir_All"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0.0.0-0"},{"fixed":"0.8"}]}]}`,
+		},
+		{
+			dir: "Packagist", pkg: "vendor/pkg", stored: "1.1.0",
+			affected: `{"package":{"ecosystem":"Packagist","name":"Vendor/Pkg"},"versions":["1.0.0","1.0.1"],"ranges":[{"type":"GIT","events":[{"introduced":"abc"}]},{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"1.1.0"}]}]},` +
+				`{"package":{"ecosystem":"npm","name":"other"},"versions":["9.9.9"]},` +
+				`{"package":{"ecosystem":"Packagist","name":"vendor/pkg"},"versions":["2.0.0"],"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"2.0.0"},{"last_affected":"2.0.5"}]}]}`,
+		},
+		{
+			dir: "Packagist", pkg: "vendor/pkg", stored: "1.1.0", slow: true,
+			affected: `{"package":{"ecosystem":"Packagist","name":"Vendor/Pkg"},"versions":["1.0.0","1.0.1<beta>",null,"1.0.2\"x\""],"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"1.1.0"}]}]}`,
 		},
 		{
 			dir: "Go", pkg: "example.com/a", stored: "1.2.0", slow: true,

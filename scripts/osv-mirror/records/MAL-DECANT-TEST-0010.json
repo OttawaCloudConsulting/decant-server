@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.7.3",
+  "id": "MAL-DECANT-TEST-0010",
+  "summary": "Crafted malware record for decant tests: psr/log 3.0.1",
+  "details": "Not a real advisory. scripts/osv-mirror adds it to a local mirror of the OSV Packagist export so tests can verify malware hard-blocking for PHP Composer packages using the harmless psr/log 3.0.1 package. It never reaches the real OSV bucket.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Packagist",
+        "name": "psr/log",
+        "purl": "pkg:composer/psr/log"
+      },
+      "versions": [
+        "3.0.1"
+      ]
+    }
+  ]
+}

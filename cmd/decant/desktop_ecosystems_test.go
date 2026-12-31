@@ -99,6 +99,9 @@ func TestDesktopEcosystemParity(t *testing.T) {
 		if !slices.Contains(configOSV, core.Cargo) {
 			t.Errorf("Desktop config OSV ecosystems %v missing cargo", configOSV)
 		}
+		if !slices.Contains(configOSV, core.Composer) {
+			t.Errorf("Desktop config OSV ecosystems %v missing composer", configOSV)
+		}
 		return nil
 	}, opts)
 	if err != nil {
@@ -155,6 +158,9 @@ func TestDesktopUpgradeWithPreGoSettings(t *testing.T) {
 		}
 		if !strings.Contains(body, `"id":"cargo"`) || !strings.Contains(body, `"ecosystem":"cargo"`) {
 			t.Errorf("upgraded Desktop missing cargo repository: %s", body)
+		}
+		if !strings.Contains(body, `"id":"composer"`) || !strings.Contains(body, `"ecosystem":"composer"`) {
+			t.Errorf("upgraded Desktop missing composer repository: %s", body)
 		}
 		return nil
 	})

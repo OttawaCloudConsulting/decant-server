@@ -38,6 +38,7 @@ var defaultPaths = []string{
 	"internal/adapter/npm/testdata",
 	"internal/adapter/pypi/testdata",
 	"internal/adapter/nuget/testdata",
+	"internal/adapter/composer/testdata",
 	"internal/lockfile/testdata",
 	"scripts/slice-e2e/lockfiles",
 }

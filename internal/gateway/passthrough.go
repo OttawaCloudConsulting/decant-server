@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter"
 	"github.com/OttawaCloudConsulting/decant-server/internal/cache"
+	"github.com/OttawaCloudConsulting/decant-server/internal/core"
 )
 
 type streamDigestHeaders struct {
@@ -39,6 +41,112 @@ func streamHeadersForDigest(sum [32]byte) *streamDigestHeaders {
 	return dh
 }
 
+const (
+	passThroughCacheMaxEntries = 64
+	passThroughCacheMaxBytes   = 1 << 20
+)
+
+type passThroughKey struct {
+	repo         core.RepoID
+	variant      string
+	upstreamPath string
+	base         string
+	upstream     string
+	digest       [32]byte
+}
+
+type passThroughEntry struct {
+	key    passThroughKey
+	header map[string][]string
+	resp   core.Response
+	etag   string
+	size   int64
+	prev   *passThroughEntry
+	next   *passThroughEntry
+}
+
+// passThroughCache is a bounded cache of rendered PassThroughRenderer responses whose bodies
+// differ from the raw upstream document (such as Composer's rewritten packages.json). When it
+// is full, the oldest insertion is evicted first: get takes only a read lock and does not
+// reorder entries.
+// Access control, rate limiting, and upstream TTL revalidation still run on every request.
+type passThroughCache struct {
+	nonEmpty atomic.Bool
+	mu       sync.RWMutex
+	items    map[passThroughKey]*passThroughEntry
+	head     *passThroughEntry
+	tail     *passThroughEntry
+	bytes    int64
+}
+
+func (pc *passThroughCache) get(k passThroughKey, hdr map[string][]string) (core.Response, string, bool) {
+	if !pc.nonEmpty.Load() {
+		return core.Response{}, "", false
+	}
+	pc.mu.RLock()
+	e := pc.items[k]
+	if e != nil && headersEqual(e.header, hdr) {
+		resp, tag := e.resp, e.etag
+		pc.mu.RUnlock()
+		return resp, tag, true
+	}
+	pc.mu.RUnlock()
+	return core.Response{}, "", false
+}
+
+func (pc *passThroughCache) put(k passThroughKey, hdr map[string][]string, resp core.Response, tag string) {
+	sz := int64(cap(resp.Body))
+	if sz > passThroughCacheMaxBytes/2 {
+		return
+	}
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	if pc.items == nil {
+		pc.items = make(map[passThroughKey]*passThroughEntry, 8)
+	}
+	if old, ok := pc.items[k]; ok {
+		pc.unlink(old)
+		pc.bytes -= old.size
+		delete(pc.items, k)
+	}
+	for (len(pc.items) >= passThroughCacheMaxEntries || pc.bytes+sz > passThroughCacheMaxBytes) && pc.tail != nil {
+		old := pc.tail
+		pc.unlink(old)
+		pc.bytes -= old.size
+		delete(pc.items, old.key)
+	}
+	e := &passThroughEntry{key: k, header: hdr, resp: resp, etag: tag, size: sz}
+	pc.items[k] = e
+	pc.pushFront(e)
+	pc.bytes += sz
+	pc.nonEmpty.Store(true)
+}
+
+func (pc *passThroughCache) unlink(e *passThroughEntry) {
+	if e.prev != nil {
+		e.prev.next = e.next
+	} else {
+		pc.head = e.next
+	}
+	if e.next != nil {
+		e.next.prev = e.prev
+	} else {
+		pc.tail = e.prev
+	}
+	e.prev, e.next = nil, nil
+}
+
+func (pc *passThroughCache) pushFront(e *passThroughEntry) {
+	e.prev = nil
+	e.next = pc.head
+	if pc.head != nil {
+		pc.head.prev = e
+	} else {
+		pc.tail = e
+	}
+	pc.head = e
+}
+
 // passThrough serves an upstream document after repository access checks and rate limiting,
 // cached through the metadata cache, without version filtering or decision audit events.
 // Adapters that do not transform the body (or opt in via PassThroughStreamPolicy) stream
@@ -63,16 +171,37 @@ func (g *gateway) passThroughBuffered(w http.ResponseWriter, r *http.Request, c 
 		g.indexFailed(w, r, c, err, err)
 		return
 	}
-	resp, err := renderer.RenderPassThrough(c.req, g.base(r, c.repo), doc)
+	baseURL, baseStr := g.baseWithString(r, c.repo)
+	key := passThroughKey{
+		repo:         c.repo,
+		variant:      c.req.Variant,
+		upstreamPath: c.req.Upstream.Path,
+		base:         baseStr,
+		upstream:     g.repoUpStr[c.repo],
+		digest:       doc.Digest,
+	}
+	canCache := doc.Digest != ([32]byte{})
+	if canCache {
+		if resp, tag, hit := g.passThroughs.get(key, doc.Header); hit {
+			writeMetadataTag(w, r, resp, tag)
+			return
+		}
+	}
+	resp, err := renderer.RenderPassThrough(c.req, baseURL, g.cache.Upstream(c.repo), doc)
 	if err != nil {
 		g.fail(w, r, c.id, http.StatusBadGateway, "the upstream document could not be rendered", err)
 		return
 	}
-	if doc.Digest != ([32]byte{}) && sameBodyBytes(resp.Body, doc.Body) {
+	switch {
+	case canCache && sameBodyBytes(resp.Body, doc.Body):
 		writeMetadataTag(w, r, resp, etagFromDigest(doc.Digest))
-		return
+	case canCache:
+		tag := etag(resp.Body)
+		g.passThroughs.put(key, doc.Header, resp, tag)
+		writeMetadataTag(w, r, resp, tag)
+	default:
+		writeMetadata(w, r, resp)
 	}
-	writeMetadata(w, r, resp)
 }
 
 func (g *gateway) passThroughStream(w http.ResponseWriter, r *http.Request, c *call, sp adapter.PassThroughStreamPolicy) {

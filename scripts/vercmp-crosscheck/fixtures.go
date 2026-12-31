@@ -90,6 +90,9 @@ func runFixtures(args []string) error {
 	if eco == core.Cargo {
 		return runCargoFixtures(of.oracle(), cmp.Or(*out, "internal/vercmp/testdata/cargo-order.json"))
 	}
+	if eco == core.Composer {
+		return runComposerFixtures(of.oracle(), cmp.Or(*out, "internal/vercmp/testdata/composer-order.json"))
+	}
 	if eco == core.PyPI {
 		return runPEP440Fixtures(of.oracle(), cmp.Or(*dir, "data/packaging-fixtures"), cmp.Or(*out, "internal/vercmp/testdata/pep440-order.json"))
 	}

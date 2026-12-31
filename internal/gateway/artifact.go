@@ -129,10 +129,45 @@ func (g *gateway) locate(w http.ResponseWriter, r *http.Request, c *call) (adapt
 }
 
 // find indexes the package's metadata read through ms and locates the artifact in it. A failed
-// Index has been answered when err is set.
+// Index has been answered when err is set. When a cached metadata index for the same upstream
+// document is still valid, Locate runs against it without re-parsing the raw metadata.
 func (g *gateway) find(r *http.Request, c *call, ms adapter.MetadataSource, w http.ResponseWriter) (adapter.Located, bool, error) {
 	src := &source{MetadataSource: ms}
-	idx, err := c.a.Index(r.Context(), c.req, src)
+	key := indexCacheKey{
+		repo:     c.repo,
+		variant:  c.req.Variant,
+		pkg:      c.req.Package,
+		upstream: upstreamRefKey(c.req.Upstream),
+	}
+	catalogEpoch := g.cache.CatalogEpoch()
+	var singlePrefetch [1]recordedRead
+	var prefetched []recordedRead
+	if entry := g.indexes.get(key); entry != nil && entry.catalogEpoch == catalogEpoch {
+		matched := true
+		if len(entry.deps) <= len(singlePrefetch) {
+			prefetched = singlePrefetch[:0]
+		} else {
+			prefetched = make([]recordedRead, 0, len(entry.deps))
+		}
+		for _, dep := range entry.deps {
+			doc, err := src.Read(r.Context(), dep.ref)
+			prefetched = append(prefetched, recordedRead{key: dep.key, doc: doc, err: err})
+			if err != nil || doc.Gen != dep.gen || doc.Digest != dep.digest || !headersEqual(doc.Header, dep.header) {
+				matched = false
+				break
+			}
+		}
+		if matched && g.cache.CatalogEpoch() == catalogEpoch {
+			if at, ok := entry.idx.Locate(c.req.Artifact); ok {
+				return at, true, nil
+			}
+		}
+	}
+	var idxSrc adapter.MetadataSource = src
+	if len(prefetched) > 0 {
+		idxSrc = &recordingSource{base: src, prefetched: prefetched}
+	}
+	idx, err := c.a.Index(r.Context(), c.req, idxSrc)
 	if err != nil {
 		g.indexFailed(w, r, c, src.err, err)
 		return adapter.Located{}, false, err

@@ -71,6 +71,7 @@ type gateway struct {
 	gatewayURL  *url.URL
 	repoBaseURL map[core.RepoID]*url.URL
 	repoBaseStr map[core.RepoID]string
+	repoUpStr   map[core.RepoID]string
 	repos       map[core.RepoID]adapter.Adapter
 	ids         identity.Identifier
 	eng         Decider
@@ -79,9 +80,10 @@ type gateway struct {
 	limits      *ratelimit.Limiter
 	log         *slog.Logger
 	// rechecks bounds artifact path step 6: revalidating metadata that lacks the requested file.
-	rechecks rechecks
-	charts   chartAnalyses
-	indexes  indexCache
+	rechecks     rechecks
+	charts       chartAnalyses
+	indexes      indexCache
+	passThroughs passThroughCache
 }
 
 // New returns the handler for package traffic. A request for /<repo>/<path> is parsed by the
@@ -93,7 +95,8 @@ type gateway struct {
 // Refusal details link to the console at publicURL.
 func New(repos []Repo, ids identity.Identifier, eng Decider, c *cache.Cache, rec audit.Recorder, limits *ratelimit.Limiter, publicURL string, gatewayURL *url.URL) *gateway {
 	g := &gateway{publicURL: strings.TrimRight(publicURL, "/"), gatewayURL: gatewayURL,
-		repos: map[core.RepoID]adapter.Adapter{}, ids: ids, eng: eng, cache: c, rec: rec, limits: limits, log: slog.Default(),
+		repos: map[core.RepoID]adapter.Adapter{}, repoUpStr: make(map[core.RepoID]string, len(repos)),
+		ids: ids, eng: eng, cache: c, rec: rec, limits: limits, log: slog.Default(),
 		rechecks: rechecks{last: map[string]time.Time{}, running: map[string]chan struct{}{}}}
 	if gatewayURL != nil {
 		g.repoBaseURL = make(map[core.RepoID]*url.URL, len(repos))
@@ -105,6 +108,11 @@ func New(repos []Repo, ids identity.Identifier, eng Decider, c *cache.Cache, rec
 			u := gatewayURL.JoinPath(string(r.ID) + "/")
 			g.repoBaseURL[r.ID] = u
 			g.repoBaseStr[r.ID] = u.String()
+		}
+		if c != nil {
+			if up := c.Upstream(r.ID); up != nil {
+				g.repoUpStr[r.ID] = up.String()
+			}
 		}
 	}
 	return g

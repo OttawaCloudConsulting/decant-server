@@ -4,7 +4,7 @@ package core
 
 import "strings"
 
-type Ecosystem string // "npm", "pypi", "maven", "nuget", "go", "rubygems", "cargo", "oci", "helm"
+type Ecosystem string // "npm", "pypi", "maven", "nuget", "go", "rubygems", "cargo", "composer", "oci", "helm"
 
 const (
 	NPM      Ecosystem = "npm"
@@ -14,6 +14,7 @@ const (
 	Go       Ecosystem = "go"
 	RubyGems Ecosystem = "rubygems"
 	Cargo    Ecosystem = "cargo"
+	Composer Ecosystem = "composer"
 	OCI      Ecosystem = "oci"
 	Helm     Ecosystem = "helm"
 )
@@ -36,7 +37,7 @@ type NameRule struct {
 // kept as written: they are case-sensitive, and '-' and '_' differ. A Cargo crate name is
 // lower-cased with '_' turned into '-' for rules, advisories and audit events, while upstream
 // requests keep '-' and '_' as published and .crate downloads keep the index line's exact name.
-// Helm chart names follow their lowercase OCI repository name.
+// A Composer package name is vendor/name in lower-case ASCII. Helm chart names follow their lowercase OCI repository name.
 var NameRules = map[Ecosystem]NameRule{
 	NPM:      {},
 	PyPI:     {Normalize: pep503, ASCII: true},
@@ -45,6 +46,7 @@ var NameRules = map[Ecosystem]NameRule{
 	Go:       {Normalize: strings.ToLower, ASCII: true},
 	RubyGems: {},
 	Cargo:    {Normalize: cargoName, ASCII: true},
+	Composer: {Normalize: strings.ToLower, ASCII: true},
 	OCI:      {ASCII: true},
 	Helm:     {ASCII: true},
 }

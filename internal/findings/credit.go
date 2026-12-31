@@ -16,6 +16,7 @@ var ghsa = credit{"GitHub Advisory Database", "https://github.com/advisories", "
 var credits = map[string]credit{
 	"GHSA":    ghsa,
 	"GO":      {"Go Vulnerability Database", "https://pkg.go.dev/vuln/", "CC-BY-4.0"},
+	"DRUPAL":  {"Drupal Advisory Database", "https://github.com/DrupalSecurityTeam/drupal-advisory-database", "MIT"},
 	"RUSTSEC": {"RustSec Advisory Database", "https://github.com/rustsec/advisory-db", "CC0-1.0, or CC-BY-4.0 for advisories imported from GitHub"},
 	"MAL":     {"OpenSSF Malicious Packages", "https://github.com/ossf/malicious-packages", "Apache-2.0"},
 	"PYSEC":   {"PyPA Advisory Database", "https://github.com/pypa/advisory-database", "CC-BY-4.0"},

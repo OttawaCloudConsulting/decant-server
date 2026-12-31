@@ -28,15 +28,16 @@ import (
 
 func runRecord(ctx context.Context, args []string) error {
 	fs := newFlagSet("record")
-	eco := fs.String("ecosystem", "go", "ecosystem to record (go, rubygems, cargo)")
-	project := fs.String("project", "", "project directory (default: scripts/slice-e2e/lockfiles/go-load, ruby-load or cargo-load)")
+	eco := fs.String("ecosystem", "go", "ecosystem to record (go, rubygems, cargo, composer)")
+	project := fs.String("project", "", "project directory (default: scripts/slice-e2e/lockfiles/go-load, ruby-load, cargo-load or composer-load)")
 	outDir := fs.String("out", "", "output directory for recorded upstream")
 	upstream := fs.String("upstream", "", "upstream registry URL")
-	osvBase := fs.String("osv-base", defaultOSVBaseURL, "OSV bucket URL for the recorded snapshot (rubygems with -record-osv, cargo; empty skips it for cargo)")
+	osvBase := fs.String("osv-base", defaultOSVBaseURL, "OSV bucket URL for the recorded snapshot (rubygems with -record-osv, cargo, composer; empty skips it for cargo and composer)")
 	recordOSV := fs.Bool("record-osv", true, "also download OSV snapshot for rubygems")
 	artifactOrigin := fs.String("artifact-origin", defaultCargoArtifactOrigin, "upstream artifact origin URL prefix (cargo)")
 	target := fs.String("target", defaultCargoTarget, "pinned Rust target triple for cargo fetch --locked (cargo)")
 	extraCrates := fs.String("extra-crates", "itoa,aws-sdk-ec2", "comma-separated extra crate index files to record for metadata benchmarks (cargo)")
+	composerBin := fs.String("composer-bin", "", "composer executable or .phar (composer only)")
 	_ = fs.Parse(args)
 
 	if *eco == "rubygems" {
@@ -68,6 +69,18 @@ func runRecord(ctx context.Context, args []string) error {
 			}
 		}
 		return recordCargo(ctx, *project, *outDir, *upstream, *artifactOrigin, *target, extras, *osvBase)
+	}
+	if *eco == "composer" {
+		if *project == "" {
+			*project = "scripts/slice-e2e/lockfiles/composer-load"
+		}
+		if *outDir == "" {
+			*outDir = "data/composer-load-recording"
+		}
+		if *upstream == "" {
+			*upstream = "https://repo.packagist.org"
+		}
+		return runRecordComposer(ctx, *project, *outDir, *upstream, *osvBase, *composerBin)
 	}
 	if *eco != "go" {
 		return fmt.Errorf("unsupported ecosystem %q", *eco)
@@ -111,7 +124,7 @@ func runRecord(ctx context.Context, args []string) error {
 
 func runClient(ctx context.Context, args []string) error {
 	fs := newFlagSet("client")
-	eco := fs.String("ecosystem", "go", "ecosystem (go, rubygems, cargo)")
+	eco := fs.String("ecosystem", "go", "ecosystem (go, rubygems, cargo, composer)")
 	project := fs.String("project", "", "project directory")
 	recording := fs.String("recording", "", "recorded upstream directory")
 	osvMirror := fs.String("osv-mirror", "", "URL of local OSV mirror (required for -side decant)")
@@ -122,6 +135,7 @@ func runClient(ctx context.Context, args []string) error {
 	duringLoad := fs.Bool("during-osv-load", false, "start client concurrently with first OSV advisory load")
 	warmIndex := fs.Bool("warm-index", false, "informational Server run keeping only Bundler's compact-index cache between rounds (rubygems)")
 	target := fs.String("target", "", "pinned Rust target triple (cargo; default from recording manifest)")
+	composerBin := fs.String("composer-bin", "", "composer executable or .phar (composer only)")
 	_ = fs.Parse(args)
 
 	if *eco == "rubygems" {
@@ -142,16 +156,22 @@ func runClient(ctx context.Context, args []string) error {
 		}
 		return runCargoClient(ctx, *project, *recording, *osvMirror, *decantBin, *edition, *side, *rounds, *duringLoad, *target)
 	}
-	if *eco != "go" {
+	if *eco != "go" && *eco != "composer" {
 		return fmt.Errorf("unsupported ecosystem %q", *eco)
 	}
 	if *project == "" {
-		*project = "scripts/slice-e2e/lockfiles/go-load"
+		*project = "scripts/slice-e2e/lockfiles/" + *eco + "-load"
 	}
 	if *recording == "" {
-		*recording = "data/go-load-recording"
+		*recording = "data/" + *eco + "-load-recording"
 	}
-	rc, err := StartReplay(*recording)
+	var rc *ReplayCluster
+	var err error
+	if *eco == "composer" {
+		rc, err = StartComposerReplay(*recording)
+	} else {
+		rc, err = StartReplay(*recording)
+	}
 	if err != nil {
 		return err
 	}
@@ -165,22 +185,34 @@ func runClient(ctx context.Context, args []string) error {
 	for _, s := range sides {
 		for r := range *rounds {
 			if s == "direct" {
-				dur, err := runGoDirectRound(ctx, *project, rc)
+				var dur time.Duration
+				if *eco == "composer" {
+					dur, err = runComposerDirectRound(ctx, *project, *recording, *composerBin, rc)
+				} else {
+					dur, err = runGoDirectRound(ctx, *project, rc)
+				}
 				if err != nil {
 					return fmt.Errorf("direct round %d: %w", r+1, err)
 				}
-				fmt.Println(formatBenchLine("BenchmarkClientRun/go/direct", dur))
+				fmt.Println(formatBenchLine("BenchmarkClientRun/"+*eco+"/direct", dur))
 			} else {
 				if *decantBin == "" || *osvMirror == "" {
 					return errors.New("-decant-bin and -osv-mirror are required for -side decant")
 				}
-				dur, peakRSS, feedState, err := runGoDecantRound(ctx, *project, *decantBin, *edition, *osvMirror, rc, *duringLoad)
+				var dur time.Duration
+				var peakRSS int64
+				var feedState string
+				if *eco == "composer" {
+					dur, peakRSS, feedState, err = runComposerDecantRound(ctx, *project, *decantBin, *edition, *osvMirror, *composerBin, rc, *duringLoad)
+				} else {
+					dur, peakRSS, feedState, err = runGoDecantRound(ctx, *project, *decantBin, *edition, *osvMirror, rc, *duringLoad)
+				}
 				if err != nil {
 					return fmt.Errorf("decant round %d: %w", r+1, err)
 				}
-				name := "BenchmarkClientRun/go/decant"
+				name := "BenchmarkClientRun/" + *eco + "/decant"
 				if *duringLoad {
-					name = "BenchmarkClientRun/go/decant-during-load"
+					name = "BenchmarkClientRun/" + *eco + "/decant-during-load"
 				}
 				var extra []string
 				if peakRSS > 0 {

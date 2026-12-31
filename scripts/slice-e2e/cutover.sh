@@ -14,9 +14,10 @@ dotnet) eco=nuget; feed=NuGet ;;
 go) eco=go; feed=Go; pkg=example.com/trial ;;
 rubygems) eco=rubygems; feed=RubyGems ;;
 cargo) eco=cargo; feed=crates.io ;;
+composer) eco=composer; feed=Packagist; pkg=example/trial ;;
 docker) eco=oci; pkg=team/trial ;;
 helm) eco=helm; pkg=team/trial ;;
-*) echo 'usage: cutover.sh npm|pip|maven|dotnet|go|rubygems|cargo|docker|helm' >&2; exit 2 ;;
+*) echo 'usage: cutover.sh npm|pip|maven|dotnet|go|rubygems|cargo|composer|docker|helm' >&2; exit 2 ;;
 esac
 work=$(mktemp -d /tmp/decant-cutover.XXXXXXXX)
 export E2E_DIR=$work
@@ -51,6 +52,7 @@ else
 	cp -R "${TRIVY_CACHE_DIR:-$HOME/.cache/trivy}/db" "$work/trivy/"
 fi
 fixture=$PWD/scripts/slice-e2e/cutover-fixture.py
+COMPOSER_BIN=${COMPOSER_BIN:-$(command -v composer || echo "$HOME/.local/bin/composer")}
 cd "$work"
 if [ -d "$HOME/.cargo/bin" ]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
 RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
@@ -66,7 +68,7 @@ jq -n --arg gw "$E2E_GW" --arg api "$E2E_API" --arg debug "$E2E_DEBUG" --arg mir
 	{listen:{gateway:$gw,api:$api,debug:$debug}, gateway_url:$url, trusted_proxies:["127.0.0.2/32"],
 	 database:"decant.db", blob_dir:"blobs", trivy_cache_dir:"trivy", osv:{base_url:$mirror},
 	 repositories:[{id:"pilot",ecosystem:$eco,upstream:$up} +
-	   (if $eco=="pypi" then {artifact_origins:{($up+"/files/"):($up+"/files/")}}
+	   (if $eco=="pypi" or $eco=="composer" then {artifact_origins:{($up+"/files/"):($up+"/files/")}}
 	    elif $eco=="cargo" then {artifact_origins:{($up+"/files/crates/"):($up+"/files/crates/")}}
 	    else {} end),
 	   {id:"other",ecosystem:$eco,upstream:$up}]}' > config.json
@@ -146,6 +148,12 @@ profile() {
 		else
 			printf '[http]\ncainfo = "%s"\n\n[source.crates-io]\nreplace-with = "pilot"\n\n[source.pilot]\nregistry = "sparse+%s/"\n' \
 				"$cert" "$base" >"$dir/cargo-config.toml"
+		fi ;;
+	composer)
+		if [ -n "$secret" ]; then
+			jq -n --arg host "${edge#*://}" --arg secret "$secret" \
+				'{"http-basic":{($host):{username:"runner",password:$secret}}}' >"$dir/auth.json"
+			chmod 600 "$dir/auth.json"
 		fi ;;
 	docker|helm)
 		if [ -n "$secret" ]; then
@@ -232,6 +240,20 @@ XML
 			cargo_env+=(CARGO_REGISTRIES_PILOT_TOKEN="$(cat "$dir/cargo-token")")
 		fi
 		"${clean[@]}" "${cargo_env[@]}" cargo fetch --manifest-path "$run/project/Cargo.toml" --config "$dir/cargo-config.toml" ;;
+	composer)
+		mkdir -p "$run/composer-home" "$run/composer-cache"
+		if [ -f "$dir/auth.json" ]; then
+			cp "$dir/auth.json" "$run/composer-home/auth.json"
+			chmod 600 "$run/composer-home/auth.json"
+		fi
+		jq -n --arg url "$base" --arg v "$v" '{
+			repositories: [{"packagist.org": false}, {type: "composer", url: $url}],
+			require: {"example/trial": $v},
+			config: {policy: false, "notify-on-install": false}
+		}' >"$run/composer.json"
+		"${clean[@]}" COMPOSER_HOME="$run/composer-home" COMPOSER_CACHE_DIR="$run/composer-cache" \
+			COMPOSER_CAFILE="$cert" COMPOSER_POLICY=0 \
+			"$COMPOSER_BIN" update --no-interaction --no-plugins --no-scripts --no-audit ;;
 	docker)
 		image=${base#*://}/team/trial:$v
 		if docker image inspect "$image" >/dev/null 2>&1; then exit 2; fi
@@ -253,6 +275,7 @@ verify() {
 	go) test -s "$run/gomodcache/cache/download/example.com/trial/@v/$v.zip" ;;
 	rubygems) grep -Fxq "TRIAL_VERSION = \"$v\"" "$run"/vendor/bundle/ruby/*/gems/trial-"$v"/lib/trial.rb ;;
 	cargo) find "$run/cargo-home/registry/cache" -name "trial-$v.crate" -size +0c | grep -q . ;;
+	composer) test "$(jq -er .version "$run/vendor/example/trial/composer.json")" = "$v" ;;
 	docker) grep -Fq "Digest: $(version "$v")" "$run/output" ;;
 	helm) cmp "$v.layer" "$run/trial-$v.tgz" ;;
 	esac
@@ -296,7 +319,7 @@ attempt() {
 	if [ "$phase" = deny ]; then
 		test "$rc" != 0
 		case $client in
-		npm|pip|dotnet|rubygems|cargo)
+		npm|pip|dotnet|rubygems|cargo|composer)
 			audit_read filtered "$v"
 			case $client in
 			npm) path=trial/-/trial-$v.tgz ;;
@@ -304,6 +327,7 @@ attempt() {
 			dotnet) path=v3-flatcontainer/trial/$v/trial.$v.nupkg ;;
 			rubygems) path=gems/trial-$v.gem ;;
 			cargo) path=crates/trial/$v/download ;;
+			composer) path=dist/example/trial/$v/$(printf '%s' "example/trial-$v" | sha1sum | awk '{print $1}').zip ;;
 			esac
 			if [ "$client" = cargo ]; then
 				test "$(curl -sS -L --cacert "$cert" -H "Authorization: $(token runner)" -o /dev/null -w '%{http_code}' "$edge/pilot/$path")" = 403

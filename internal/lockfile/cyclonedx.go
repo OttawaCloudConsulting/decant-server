@@ -22,13 +22,14 @@ type component struct {
 
 // purlTypes maps each package URL type that decant checks to its ecosystem.
 var purlTypes = map[string]core.Ecosystem{
-	"npm":    core.NPM,
-	"pypi":   core.PyPI,
-	"maven":  core.Maven,
-	"nuget":  core.NuGet,
-	"golang": core.Go,
-	"gem":    core.RubyGems,
-	"cargo":  core.Cargo,
+	"npm":      core.NPM,
+	"pypi":     core.PyPI,
+	"maven":    core.Maven,
+	"nuget":    core.NuGet,
+	"golang":   core.Go,
+	"gem":      core.RubyGems,
+	"cargo":    core.Cargo,
+	"composer": core.Composer,
 }
 
 // parseCycloneDX reads every component, nested ones included, in document order, by its package
@@ -262,6 +263,8 @@ func (c component) named() (Entry, string) {
 		return Entry{Where: c.PURL}, "the package URL has no version"
 	case eco == core.Maven && p.namespace == "":
 		return Entry{Where: c.PURL}, "a Maven package URL needs a group"
+	case eco == core.Composer && p.namespace == "":
+		return Entry{Where: c.PURL}, "a Composer package URL needs a vendor"
 	}
 	name := p.name
 	switch {

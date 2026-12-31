@@ -281,3 +281,30 @@ func TestRunProbeCargoMetadataWithheldAndRawToken(t *testing.T) {
 		t.Fatalf("Cargo direct Authorization = %q, want raw-cargo-token", gotAuth)
 	}
 }
+
+func TestComposerRunnerRowsAndSkipDrupal(t *testing.T) {
+	r, err := runnerFor("composer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := r.Rows()
+	if len(rows) != 6 {
+		t.Fatalf("composer rows = %d, want 6", len(rows))
+	}
+	cfg := ProbeConfig{GatewayURL: "http://127.0.0.1:4874", Repo: "composer"}
+	for _, row := range rows {
+		u := r.DirectURL(cfg, row.Package, row.Version)
+		if !strings.HasPrefix(u, "http://127.0.0.1:4874/composer/dist/"+row.NormPackage+"/") || !strings.HasSuffix(u, ".zip") {
+			t.Errorf("DirectURL(%s@%s) = %q", row.Package, row.Version, u)
+		}
+	}
+	// Verify SkipDrupal skips only drupal/core.
+	ins := newServerInspector("http://127.0.0.1:1", "tok", "")
+	skipped := RunProbe(t.Context(), fakeRunner{rows: rows,
+		onPull: func(string, string) (string, int, error) { return "", 1, nil },
+		onList: func(string) ([]string, string, error) { return nil, "", nil },
+	}, ins, ProbeConfig{GatewayURL: "http://127.0.0.1:1", Repo: "composer", SkipDrupal: true, Rows: map[string]bool{"unrated": true}})
+	if len(skipped) != 0 {
+		t.Fatalf("SkipDrupal did not skip unrated drupal/core row: %+v", skipped)
+	}
+}

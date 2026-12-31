@@ -22,7 +22,7 @@ import (
 
 func main() {
 	var (
-		ecosystem   = flag.String("ecosystem", "go", "ecosystem to probe (go, rubygems, cargo)")
+		ecosystem   = flag.String("ecosystem", "go", "ecosystem to probe (go, rubygems, cargo, composer)")
 		clientFlag  = flag.String("client", "", "client to run (rubygems: both, bundle, or gem; default both)")
 		mode        = flag.String("mode", "desktop", "target edition mode: desktop or server")
 		gatewayURL  = flag.String("gateway", "http://127.0.0.1:4874", "Decant gateway base URL")
@@ -34,6 +34,8 @@ func main() {
 		dbPath      = flag.String("db", "", "path to Desktop SQLite database opened read-only (desktop mode)")
 		skipUnrated = flag.Bool("skip-unrated", false, "skip crafted unrated row (for release builds against live OSV)")
 		skipMalware = flag.Bool("skip-malware", false, "skip the crafted malware row (for release builds against live OSV)")
+		skipDrupal  = flag.Bool("skip-drupal", false, "skip the drupal/core row (for Composer 2.2 LTS runs)")
+		composerBin = flag.String("composer-bin", "", "path to composer executable or .phar (for composer ecosystem)")
 		rowsFilter  = flag.String("rows", "", "comma-separated severities to run (default: all)")
 		timeout     = flag.Duration("timeout", 2*time.Minute, "timeout per client step")
 	)
@@ -89,6 +91,8 @@ func main() {
 		PullToken:   *pullToken,
 		SkipUnrated: *skipUnrated,
 		SkipMalware: *skipMalware,
+		SkipDrupal:  *skipDrupal,
+		ComposerBin: *composerBin,
 		Rows:        wanted,
 		Timeout:     *timeout,
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter"
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/cargo"
+	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/composer"
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/gomod"
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/maven"
 	"github.com/OttawaCloudConsulting/decant-server/internal/adapter/npm"
@@ -98,6 +99,7 @@ var adapters = map[core.Ecosystem]adapter.Adapter{
 	core.Go:       gomod.Adapter{},
 	core.RubyGems: rubygems.Adapter{},
 	core.Cargo:    cargo.Adapter{},
+	core.Composer: composer.Adapter{},
 }
 
 var findingsMetrics = expvar.NewMap("findings")
