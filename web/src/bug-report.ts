@@ -60,10 +60,10 @@ export function browserName(agent: string): string {
 // decisionText describes a package decision with fixed words only: no package, version,
 // repository, rule, finding or request.
 export function decisionText(recorded?: Facts, data?: string, current?: Decision): string {
-  const line = (when: string, effect: string, basis: string, reason: string | undefined, enforced: boolean | undefined, state: string | undefined) =>
-    when + ': ' + [effect, basis.replaceAll('_', ' '), reason, enforced ? 'enforced' : 'report-only', state && 'data ' + state].filter(Boolean).join(', ')
+  const line = (when: string, effect: string | undefined, basis: string | undefined, reason: string | undefined, enforced: boolean | undefined, state: string | undefined) =>
+    when + ': ' + [effect, basis?.replaceAll('_', ' '), reason, enforced ? 'enforced' : 'report-only', state && 'data ' + state].filter(Boolean).join(', ')
   return [
-    ...(recorded ? [line('Recorded', effects[recorded.effect ?? 0] ?? 'unknown', bases[recorded.basis ?? 0] ?? 'unknown', recorded.reason, recorded.enforced, data)] : []),
+    ...(recorded ? [line('Recorded', effects[recorded.effect ?? -1], bases[recorded.basis ?? -1], recorded.reason, recorded.enforced, data)] : []),
     ...(current ? [line('Current', current.effect, current.basis, current.reason, current.enforced, current.data)] : []),
   ].join('\n')
 }

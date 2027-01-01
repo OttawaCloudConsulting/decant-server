@@ -30,6 +30,7 @@ test('a decision keeps report-only and leaves out every identifier', () => {
   const current = { version: 'SECRET-1', effect: 'allow', basis: 'hard_block', reason: 'no_findings', data: 'complete', rule: 'SECRET-rule', enforced: true, withhold: false, findings: [], matched: [] }
   assert.equal(decisionText(recorded, undefined, current),
     'Recorded: block, rule, rule_block, report-only\nCurrent: allow, hard block, no_findings, enforced, data complete')
+  assert.equal(decisionText({ effect: 3, reason: 'image_details_withheld', enforced: true }), 'Recorded: block, image_details_withheld, enforced')
 })
 
 test('the issue form has every field that the link fills', () => {

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OttawaCloudConsulting/decant-server/internal/core"
 	"github.com/OttawaCloudConsulting/decant-server/internal/identity"
 	"github.com/OttawaCloudConsulting/decant-server/internal/policy"
 )
@@ -46,7 +45,7 @@ type bugReportJSON struct {
 
 // report collects what by may send. Someone who does not administer the server gets only what its
 // unauthenticated routes already serve, and the version.
-func (b BugReports) report(ctx context.Context, by identity.Actor, desktop bool, health healthJSON, ids *identity.Service, st core.Settings) (bugReportJSON, error) {
+func (b BugReports) report(ctx context.Context, by identity.Actor, desktop bool, health healthJSON, ids *identity.Service, pol *policy.Service) (bugReportJSON, error) {
 	out := bugReportJSON{Edition: "Server", Version: b.Version, URL: b.URL, WebEngine: b.WebEngine}
 	feeds := []string{}
 	for _, eco := range slices.Sorted(maps.Keys(health.Ecosystems)) {
@@ -68,6 +67,7 @@ func (b BugReports) report(ctx context.Context, by identity.Actor, desktop bool,
 	if !by.Can(identity.PermAdminister) {
 		return out, nil
 	}
+	st := pol.Current().Settings()
 	add("OS", b.OS)
 	add("architecture", runtime.GOARCH)
 	if b.Scanner != nil {

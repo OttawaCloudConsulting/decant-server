@@ -363,7 +363,7 @@ func routes(db *store.DB, ids *identity.Service, pol *policy.Service, cache Cach
 				fail(w, r, err)
 				return
 			}
-			out, err := bugs.report(ctx, by, desktop, h, ids, pol.Current().Settings())
+			out, err := bugs.report(ctx, by, desktop, h, ids, pol)
 			if err != nil {
 				fail(w, r, err)
 				return

@@ -142,7 +142,7 @@ export function requestDetail(me: Account, event: AuditEvent, explanation?: Expl
         ...(requestID ? [h('small', {}, 'Chart policy for the images resolved by this pull. A new pull may resolve different images.')] : []),
         decision && explanation ? liveDecision(decision, explanation.rules, explanation.package.ecosystem, imageScanningDisabled) :
           h('p', {}, !oversized && requiresPull(event) ? 'Repeat the pull to check the current references and policy.' : 'Current decision unavailable.'))),
-    ...(me.bug_reports ? [h('p', {}, 'Does this decision look wrong? ', bugReportLink('Report a bug', decisionText(facts, event.detail?.data, decision)))] : []),
+    ...(me.bug_reports ? [h('p', { id: 'report-decision' }, 'Does this decision look wrong? ', bugReportLink('Report a bug', decisionText(facts, event.detail?.data, decision)))] : []),
     ...(canAsk && repo && item && event.package ? requestForm(me, repo, event.package.name, item.version, requestID) : []))
 }
 
