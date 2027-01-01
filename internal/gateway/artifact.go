@@ -32,6 +32,9 @@ func (g *gateway) artifact(w http.ResponseWriter, r *http.Request, c *call) {
 	var at adapter.Located
 	version := e.Version
 	if !cached {
+		if g.refuseName(w, r, c) {
+			return
+		}
 		var ok bool
 		if at, ok = g.locate(w, r, c); !ok {
 			return
@@ -96,6 +99,40 @@ func (g *gateway) artifact(w http.ResponseWriter, r *http.Request, c *call) {
 	if n, err := sendSized(w, body, e.Size); err == nil && n == e.Size {
 		g.cache.RecordServed(cached)
 	}
+}
+
+// refuseName answers a request for a package that policy blocks at every version, before
+// anything reads upstream, so an internal package's name stays here. It reports whether it
+// answered. A client may ask its other sources for such a name too, and uv and Composer give up
+// on all of them after a 403, so metadata gets the 404 that upstream gives for a name it does
+// not know. Go does not: on a 404 it fetches from the next proxy or the module's own host.
+func (g *gateway) refuseName(w http.ResponseWriter, r *http.Request, c *call) bool {
+	pd, ok := g.eng.DecideName(policy.Query{Consumer: c.consumer, Repo: c.repo, Package: c.req.Package})
+	if !ok {
+		return false
+	}
+	d := pd.Decisions[0]
+	if !g.record(w, r, c, audit.Event{
+		RequestID: c.id, Kind: audit.ArtifactRefused, Consumer: c.consumer, Repo: c.repo,
+		Package: c.req.Package, Decision: facts(&d, pd),
+	}) {
+		return true
+	}
+	refusal := adapter.Refusal{Decision: d, RequestID: c.id}
+	refusal.Decision.Version.Version = "*"
+	if g.publicURL != "" {
+		refusal.Explain, _ = url.Parse(g.publicURL + "/requests/" + c.id)
+	}
+	if c.req.Kind == adapter.Artifact || c.req.Package.Ecosystem == core.Go {
+		write(w, c.a.Refuse(c.req, refusal))
+		return true
+	}
+	msg := c.req.Package.Name + " is blocked at every version (" + string(d.Reason) + ")"
+	if refusal.Explain != nil {
+		msg += ", details at " + refusal.Explain.String()
+	}
+	g.reply(w, c.id, http.StatusNotFound, msg)
+	return true
 }
 
 // locate finds the artifact in its package's metadata. When the stored copy does not list it,

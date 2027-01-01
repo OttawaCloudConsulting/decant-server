@@ -47,6 +47,55 @@ func (s *Service) Decide(ctx context.Context, q Query) (core.PackageDecisions, e
 	return s.DecideWith(ctx, s.Current(), q)
 }
 
+// DecideName decides q's package by its name alone, for a caller that must not ask upstream
+// which versions exist. It reports false unless enforced rules block every version, whatever
+// their findings. The one decision returned names no version.
+func (s *Service) DecideName(q Query) (core.PackageDecisions, bool) {
+	snap := s.Current()
+	if !snap.blocksNames || snap.settings.ReportOnly[q.Repo] {
+		return core.PackageDecisions{}, false
+	}
+	q.At = s.cfg.Now()
+	cands := snap.candidates(q.Repo, q.Package, q.Consumer, q.At)
+	var every []*entry
+	for _, e := range cands {
+		if e.rule.Target.Versions.All {
+			every = append(every, e)
+		}
+	}
+	t := snap.terms(q)
+	d := t.decide(core.Complete, nil, every)
+	if d.Effect != core.EffectBlock {
+		return core.PackageDecisions{}, false
+	}
+	if d.Basis == core.ByRule && snap.allowsSome(t, q, cands, d.Rule) {
+		return core.PackageDecisions{}, false
+	}
+	return core.PackageDecisions{Package: q.Package, PolicyGen: snap.gen, Decisions: []core.Decision{d}}, true
+}
+
+// allowsSome reports whether an allow rule that ranks above winner, which blocks every version,
+// lets a version through. Other rules can still block each version that such a rule lists.
+func (s *Snapshot) allowsSome(t terms, q Query, cands []*entry, winner core.RuleID) bool {
+	block := cands[slices.IndexFunc(cands, func(e *entry) bool { return e.rule.ID == winner })]
+	for _, e := range cands {
+		if r, _ := t.compare(e, block); r >= 0 || e.rule.Action != core.Allow {
+			continue
+		}
+		if e.ranges != nil {
+			return true
+		}
+		for _, v := range e.rule.Target.Versions.Exact {
+			q.Versions = append(q.Versions, core.VersionRef{Version: v})
+		}
+	}
+	fs := core.FindingSet{ByVersion: make([]core.VersionFindings, len(q.Versions))}
+	for i := range fs.ByVersion {
+		fs.ByVersion[i].State = core.Complete
+	}
+	return slices.ContainsFunc(s.decide(q, fs).Decisions, func(d core.Decision) bool { return !d.Withhold() })
+}
+
 // DecideWith is Decide against snap, which Current or Propose returned, for a dry-run
 // (extension E11).
 func (s *Service) DecideWith(ctx context.Context, snap *Snapshot, q Query) (core.PackageDecisions, error) {

@@ -20,6 +20,8 @@ type Snapshot struct {
 	settings core.Settings
 	rules    []core.Rule // ordered by ID
 	byTarget map[targetKey]*nameIndex
+	// blocksNames is set when some rule blocks every version of what it matches.
+	blocksNames bool
 }
 
 // targetKey is a rule target's ecosystem and repository. Empty means all.
@@ -52,6 +54,7 @@ func newSnapshot(gen uint64, st core.Settings, rules []core.Rule) (*Snapshot, er
 	for _, r := range rules {
 		e := &entry{rule: r, spec: specificity(r.Target)}
 		vs := r.Target.Versions
+		s.blocksNames = s.blocksNames || vs.All && r.Action != core.Allow
 		if len(vs.Exact) > 0 {
 			exact, err := parseExact(r.Target.Ecosystem, vs.Exact)
 			if err != nil {

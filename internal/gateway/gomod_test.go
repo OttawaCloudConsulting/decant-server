@@ -349,4 +349,23 @@ func TestGatewayGoModules(t *testing.T) {
 		t.Fatalf("yaml.v3 /@latest = %d %+v err=%v, want 200 v3.0.1", resp.StatusCode, latest, err)
 	}
 	resp.Body.Close()
+
+	// A blocked module answers 403, never the 404 that sends go to its next proxy.
+	if _, err := pol.PutRule(t.Context(), identity.Actor{ID: identity.AdminActor}, core.Rule{
+		Target: core.Target{Ecosystem: core.Go, Name: core.NameMatch{Kind: core.NamePrefix, Value: "corp.example/"}, Versions: core.VersionSet{All: true}},
+		Scope:  core.Scope{Kind: core.ScopeEveryone}, Action: core.Block, Reason: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := upstreamHits.Load()
+	for _, file := range []string{"@v/list", "@latest", "@v/v1.0.0.info", "@v/v1.0.0.mod", "@v/v1.0.0.zip"} {
+		resp := get("/go/corp.example/secret/" + file)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("blocked module %s: status %d, want 403", file, resp.StatusCode)
+		}
+	}
+	if n := upstreamHits.Load() - before; n != 0 {
+		t.Errorf("a blocked module made %d upstream requests", n)
+	}
 }

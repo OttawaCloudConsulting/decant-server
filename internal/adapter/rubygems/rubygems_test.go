@@ -159,6 +159,7 @@ func TestParseRequests(t *testing.T) {
 			name:     "legacy quick marshal",
 			in:       core.Inbound{Method: "GET", Path: "quick/Marshal.4.8/rexml-3.4.2.gemspec.rz"},
 			kind:     adapter.PassThrough,
+			pkg:      "rexml",
 			upstream: "quick/Marshal.4.8/rexml-3.4.2.gemspec.rz",
 			scheme:   "none",
 		},
