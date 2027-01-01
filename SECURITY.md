@@ -10,12 +10,14 @@ Submitting a report requires a GitHub account. A report submitted this way is vi
 
 GitHub private vulnerability reporting is the only channel for security reports; no email address, chat channel, or other reporting route is published. Keep suspected vulnerabilities out of public issues, discussions, and pull requests.
 
+For non-security bugs, use **Report a bug** in Decant Desktop or the Decant Server web console, which prepares reviewable diagnostic details before opening GitHub (see [Report a bug](https://ottawacloudconsulting.github.io/decant-docs/report-a-bug/)). Do not use **Report a bug** for suspected vulnerabilities, including any package Decant served when policy should have blocked it.
+
 ## What to include
 
 Include enough detail for the maintainers to confirm the issue:
 
 - **Version or commit:** the affected GitHub release, container image tag from `ghcr.io/ottawacloudconsulting/decant-server`, or commit.
-- **Deployment mode:** whether you run Decant as a container image, a standalone binary built from source, or the macOS desktop app.
+- **Deployment mode:** whether you run Decant as a container image, a standalone binary built from source, or Decant Desktop (macOS, Linux, or Windows).
 - **Observed impact:** what you observed and what it affects.
 - **Reproduction:** the smallest safe reproduction you can provide.
 
