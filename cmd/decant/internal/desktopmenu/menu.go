@@ -12,5 +12,8 @@ func New(emit func(string)) *menu.Menu {
 	bar.AddText("Settings…", keys.CmdOrCtrl(","), func(*menu.CallbackData) {
 		emit("open-settings")
 	})
+	bar.AddText("Report a Bug…", nil, func(*menu.CallbackData) {
+		emit("report-bug")
+	})
 	return bar
 }

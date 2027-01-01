@@ -7,6 +7,7 @@ import { dashboardsPage } from './dashboards.ts'
 import { developerPage } from './developer.ts'
 import { securityPage } from './security.ts'
 import { requests, myExceptions } from './request-page.ts'
+import { bugReportPage } from './bug-report.ts'
 import { requestLookup } from './requests.ts'
 import { api, ApiError, returnPath, signInPath, type Account, type Health, type Options } from './api.ts'
 import { homePage } from './home.ts'
@@ -72,15 +73,17 @@ async function signInPage(signal: AbortSignal) {
 
 async function signedInPage(me: Account, signal: AbortSignal) {
   const path = location.pathname
+  const bug = !!me.bug_reports && path === '/report-bug'
   const found = navigation(me).find(([href]) => href === path || (href === '/requests' && path.startsWith('/requests/')))
-  const title = found?.[1] ?? (path === '/' ? 'No role assigned' : 'Page unavailable')
+  const title = bug ? 'Report a bug' : found?.[1] ?? (path === '/' ? 'No role assigned' : 'Page unavailable')
   document.title = title + ' · Decant'
   const detail = found ? (path.startsWith('/requests/') ? h('code', {}, path.slice(10)) : '')
-    : h('p', {}, path === '/' ? 'Ask an administrator for a role to access Decant.' : 'Check the address or choose a page from the menu.')
+    : bug ? '' : h('p', {}, path === '/' ? 'Ask an administrator for a role to access Decant.' : 'Check the address or choose a page from the menu.')
   const view = found?.[0] === '/requests' ? requestLookup() : h('section', {}, h('h1', {}, title), detail)
   show(app, shell(me, path, dark, view))
   app.querySelector('main')?.focus()
   const page = { me, signal, navigate, fail: (err: unknown) => { if (!signal.aborted) fail(err) } }
+  if (bug) return bugReportPage(page)
   if (found?.[0] === '/') return homePage(page)
   if (found?.[0] === '/requests') await requests(page)
   if (found?.[0] === '/exceptions/mine') await myExceptions(page)
@@ -115,7 +118,10 @@ async function boot() {
   try {
     account = await api<Account>('/me')
     setPlatform(account.platform)
-    if (account.desktop) window.runtime?.EventsOn('open-settings', openSettings)
+    if (account.desktop) {
+      window.runtime?.EventsOn('open-settings', openSettings)
+      window.runtime?.EventsOn('report-bug', () => navigate('/report-bug'))
+    }
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401)) throw error
   }

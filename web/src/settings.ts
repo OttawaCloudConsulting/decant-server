@@ -2,6 +2,7 @@
 
 import { api, ApiError, tagged, type Account } from './api.ts'
 import type { Repositories } from './decisions.ts'
+import { bugReportLink } from './bug-report.ts'
 import { can } from './rules.ts'
 import { h, type Child, type El } from './tree.ts'
 
@@ -142,7 +143,7 @@ export function settingsView(me: Account, settings: Settings, config: Repositori
   const fallback = settings.thresholds[''] ?? {}
   return h('section', { class: 'policy stack' },
     h('div', { class: 'line' }, h('h1', {}, 'Settings'),
-      h('button', { type: 'button', class: 'refresh', 'data-reload': '' }, 'Reload')),
+      h('button', { type: 'button', class: 'refresh', 'data-reload': '' }, 'Reload'), ...(me.bug_reports ? [bugReportLink('Report a bug')] : [])),
     ...(me.desktop ? [h('div', { id: 'update' }, updateView(update))] : []),
     ...(me.desktop ? [h('section', { class: 'panel stack' },
       h('h2', {}, 'Local cache'),

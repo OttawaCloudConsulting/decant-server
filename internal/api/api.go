@@ -84,6 +84,7 @@ var permissions = map[string]identity.Permission{
 	"GET /api/v1/auth/{provider}/callback":        open,
 	"POST /api/v1/sign-out":                       identity.PermSignedIn,
 	"GET /api/v1/me":                              identity.PermSignedIn,
+	"GET /api/v1/bug-report":                      identity.PermSignedIn,
 	"PUT /api/v1/users/{name}/password":           identity.PermSignedIn,
 	"GET /api/v1/dashboards/osv":                  identity.PermReadDashboards,
 	"GET /api/v1/dashboards/kev":                  identity.PermReadDashboards,
@@ -132,8 +133,8 @@ var permissions = map[string]identity.Permission{
 // http.DefaultServeMux, such as expvar's /debug/vars, is served here. Cross-origin protection
 // refuses a forged cross-site request before it reaches the mux. When set, retentionCutoff
 // gives the earliest time a new audit export may include.
-func New(db *store.DB, ids *identity.Service, pol *policy.Service, cache CacheReader, repos map[core.RepoID]core.Ecosystem, gatewayURL string, helmIndexes map[core.RepoID]bool, retentionCutoff func(time.Time) time.Time) http.Handler {
-	mux, _ := routes(db, ids, pol, cache, repos, gatewayURL, helmIndexes, readDeadline, dryRunDeadline, &kevFeed{url: kevURL}, retentionCutoff, nil)
+func New(db *store.DB, ids *identity.Service, pol *policy.Service, cache CacheReader, repos map[core.RepoID]core.Ecosystem, gatewayURL string, helmIndexes map[core.RepoID]bool, retentionCutoff func(time.Time) time.Time, bugs BugReports) http.Handler {
+	mux, _ := routes(db, ids, pol, cache, repos, gatewayURL, helmIndexes, readDeadline, dryRunDeadline, &kevFeed{url: kevURL}, retentionCutoff, bugs, nil)
 	return protect(mux)
 }
 
@@ -174,12 +175,13 @@ type DesktopOptions struct {
 	ScanStatus func() string
 	// Updates serves the Settings page's update section. Without it the routes are absent.
 	Updates *update.Manager
+	Bugs    BugReports
 }
 
 // NewDesktop is only for the in-process desktop webview. It must never be
 // mounted on an HTTP listener. Only explicitly selected routes are installed.
 func NewDesktop(db *store.DB, ids *identity.Service, pol *policy.Service, cache CacheReader, repos map[core.RepoID]core.Ecosystem, gatewayURL string, options DesktopOptions) http.Handler {
-	mux, _ := routes(db, ids, pol, cache, repos, gatewayURL, nil, readDeadline, dryRunDeadline, &kevFeed{url: kevURL}, nil, &options)
+	mux, _ := routes(db, ids, pol, cache, repos, gatewayURL, nil, readDeadline, dryRunDeadline, &kevFeed{url: kevURL}, nil, options.Bugs, &options)
 	mux.HandleFunc("GET /api/v1/cache/usage", func(w http.ResponseWriter, r *http.Request) {
 		size, err := options.CacheUsage(r.Context())
 		if err != nil {
@@ -229,7 +231,7 @@ func NewDesktop(db *store.DB, ids *identity.Service, pol *policy.Service, cache 
 
 func desktopRoute(pattern string) bool {
 	switch pattern {
-	case "GET /api/v1/health", "GET /api/v1/me", "GET /api/v1/repositories",
+	case "GET /api/v1/health", "GET /api/v1/me", "GET /api/v1/bug-report", "GET /api/v1/repositories",
 		"GET /api/v1/explain", "GET /api/v1/requests/{id}", "GET /api/v1/audit",
 		"GET /api/v1/pulled", "POST /api/v1/check",
 		"GET /api/v1/dashboards/osv", "GET /api/v1/dashboards/kev", "GET /api/v1/dashboards/blocks",
@@ -241,7 +243,7 @@ func desktopRoute(pattern string) bool {
 	return false
 }
 
-func routes(db *store.DB, ids *identity.Service, pol *policy.Service, cache CacheReader, repos map[core.RepoID]core.Ecosystem, gatewayURL string, helmIndexes map[core.RepoID]bool, deadline, dryRun time.Duration, feed *kevFeed, retentionCutoff func(time.Time) time.Time, local *DesktopOptions) (*http.ServeMux, []string) {
+func routes(db *store.DB, ids *identity.Service, pol *policy.Service, cache CacheReader, repos map[core.RepoID]core.Ecosystem, gatewayURL string, helmIndexes map[core.RepoID]bool, deadline, dryRun time.Duration, feed *kevFeed, retentionCutoff func(time.Time) time.Time, bugs BugReports, local *DesktopOptions) (*http.ServeMux, []string) {
 	desktop := local != nil
 	mux := http.NewServeMux()
 	views := report.New(db, ids, pol, repos)
@@ -325,31 +327,50 @@ func routes(db *store.DB, ids *identity.Service, pol *policy.Service, cache Cach
 		})
 	})
 
+	readHealth := func(ctx context.Context) (healthJSON, error) {
+		out := healthJSON{Status: "ok", Ecosystems: map[core.Ecosystem]feedHealth{}}
+		for _, eco := range repos {
+			if _, ok := out.Ecosystems[eco]; ok {
+				continue
+			}
+			if eco == core.OCI || eco == core.Helm {
+				state := "per_manifest"
+				if desktop && eco == core.OCI {
+					state = local.scannerState()
+				}
+				out.Ecosystems[eco] = feedHealth{State: state}
+				continue
+			}
+			h, err := packageHealth(ctx, eco)
+			if err != nil {
+				return healthJSON{}, err
+			}
+			out.Ecosystems[eco] = h
+		}
+		return out, nil
+	}
 	var health sharedRead[healthJSON]
 	handle("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request, _ identity.Actor) {
-		health.serve(w, r, func(ctx context.Context) (healthJSON, error) {
-			out := healthJSON{Status: "ok", Ecosystems: map[core.Ecosystem]feedHealth{}}
-			for _, eco := range repos {
-				if _, ok := out.Ecosystems[eco]; ok {
-					continue
-				}
-				if eco == core.OCI || eco == core.Helm {
-					state := "per_manifest"
-					if desktop && eco == core.OCI {
-						state = local.scannerState()
-					}
-					out.Ecosystems[eco] = feedHealth{State: state}
-					continue
-				}
-				h, err := packageHealth(ctx, eco)
-				if err != nil {
-					return healthJSON{}, err
-				}
-				out.Ecosystems[eco] = h
-			}
-			return out, nil
-		})
+		health.serve(w, r, readHealth)
 	})
+
+	if bugs.enabled() {
+		handle("GET /api/v1/bug-report", func(w http.ResponseWriter, r *http.Request, by identity.Actor) {
+			ctx, cancel := context.WithTimeout(r.Context(), deadline)
+			defer cancel()
+			h, err := readHealth(ctx)
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			out, err := bugs.report(ctx, by, desktop, h, ids, pol)
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, out)
+		})
+	}
 
 	handle("POST /api/v1/sign-in", func(w http.ResponseWriter, r *http.Request, _ identity.Actor) {
 		var req struct {
@@ -458,7 +479,7 @@ func routes(db *store.DB, ids *identity.Service, pol *policy.Service, cache Cach
 
 	handle("GET /api/v1/me", func(w http.ResponseWriter, r *http.Request, by identity.Actor) {
 		if desktop {
-			writeJSON(w, http.StatusOK, me{Desktop: true, Platform: runtime.GOOS, Name: by.ID, Roles: by.Roles, Groups: []core.GroupID{},
+			writeJSON(w, http.StatusOK, me{Desktop: true, Platform: runtime.GOOS, BugReports: bugs.enabled(), Name: by.ID, Roles: by.Roles, Groups: []core.GroupID{},
 				Permissions: []identity.Permission{identity.PermReadDashboards, identity.PermExplainOwn, identity.PermExplainAny,
 					identity.PermReadPolicy, identity.PermWritePolicy, identity.PermAdminister}})
 			return
@@ -468,7 +489,7 @@ func routes(db *store.DB, ids *identity.Service, pol *policy.Service, cache Cach
 			fail(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, me{Name: by.ID, Roles: nonNil(by.Roles), Groups: nonNil(c.Groups), Permissions: by.Permissions()})
+		writeJSON(w, http.StatusOK, me{Name: by.ID, Roles: nonNil(by.Roles), Groups: nonNil(c.Groups), Permissions: by.Permissions(), BugReports: bugs.enabled()})
 	})
 
 	// PUT sets a person's password. An administrator gives no current_password.
@@ -1606,6 +1627,7 @@ func (p *sharedRead[T]) serve(w http.ResponseWriter, r *http.Request, read func(
 type me struct {
 	Desktop     bool                  `json:"desktop,omitempty"`
 	Platform    string                `json:"platform,omitempty"` // desktop only: runtime.GOOS, for shortcuts and wording
+	BugReports  bool                  `json:"bug_reports,omitzero"`
 	Permissions []identity.Permission `json:"permissions,omitzero"`
 	Name        core.ActorID          `json:"name"`
 	Roles       []identity.Role       `json:"roles"`

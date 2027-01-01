@@ -2,6 +2,8 @@
 
 Contributions are welcome. This page covers the legal side: what licence your contribution is under, and how you confirm you may contribute it.
 
+To report a bug, use **Report a bug** in Decant Desktop or the Decant Server web console, or read the [Report a bug guide](https://ottawacloudconsulting.github.io/decant-docs/report-a-bug/) for what is shared and how to collect logs. Report suspected security vulnerabilities privately through [SECURITY.md](SECURITY.md).
+
 ## Licence of contributions
 
 decant is licensed under the GNU Affero General Public License, version 3 or any later version (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) and [NOTICE](NOTICE).

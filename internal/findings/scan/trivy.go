@@ -39,6 +39,15 @@ func (s *Source) Status() string {
 	return "active"
 }
 
+// DatabaseBuilt is when Trivy's vulnerability database was built, or zero when it is unusable.
+func (s *Source) DatabaseBuilt() time.Time {
+	m, err := s.metadata()
+	if err != nil {
+		return time.Time{}
+	}
+	return m.UpdatedAt
+}
+
 func (s *Source) metadata() (metadata, error) {
 	var m metadata
 	data, err := os.ReadFile(filepath.Join(s.cacheDir, "db", "metadata.json"))

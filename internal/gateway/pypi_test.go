@@ -176,7 +176,7 @@ func newPyPIFixture(t *testing.T) *pyFixture {
 	}
 	f.srv = httptest.NewServer(gateway.New([]gateway.Repo{{ID: pypiRepo, Adapter: pypi.Adapter{}}}, ids, f.pol, c, f.rec, nil, testPublicURL, nil))
 	t.Cleanup(f.srv.Close)
-	p := &pyFixture{fixture: f, api: httptest.NewServer(api.New(f.db, ids, f.pol, c, repos, "", nil, nil)), admin: adminToken}
+	p := &pyFixture{fixture: f, api: httptest.NewServer(api.New(f.db, ids, f.pol, c, repos, "", nil, nil, api.BugReports{})), admin: adminToken}
 	t.Cleanup(p.api.Close)
 	return p
 }

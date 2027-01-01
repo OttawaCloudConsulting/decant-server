@@ -313,6 +313,10 @@ func runWithOptions(ctx context.Context, cfg config, bootstrapToken string, wind
 		}
 	}
 
+	bugs := api.BugReports{URL: cfg.BugReportURL, Version: version(), OS: osVersion(window != nil), WebEngine: webEngine()}
+	if desktopOptions.ScanStatus != nil {
+		bugs.Scanner = func() (string, time.Time) { return desktopOptions.ScanStatus(), scanner.DatabaseBuilt() }
+	}
 	site := http.NewServeMux()
 	if window != nil {
 		if opts.prepare != nil {
@@ -339,6 +343,7 @@ func runWithOptions(ctx context.Context, cfg config, bootstrapToken string, wind
 			desktopOptions.Updates = opts.updates
 			defer opts.updates.Close()
 		}
+		desktopOptions.Bugs = bugs
 		desktopOptions.CacheUsage = blobs.Usage
 		desktopOptions.Purge = func(ctx context.Context) (blob.PurgeResult, error) {
 			if !gate.TryLock() {
@@ -363,7 +368,7 @@ func runWithOptions(ctx context.Context, cfg config, bootstrapToken string, wind
 		return runWindow(cfg.Listen.Gateway, pulls, site, window)
 	}
 	site.Handle("/", ui.Handler())
-	site.Handle("/api/", api.New(db, ids, pol, c, repos, cfg.GatewayURL, helmIndexes, cfg.AuditRetention.cutoff))
+	site.Handle("/api/", api.New(db, ids, pol, c, repos, cfg.GatewayURL, helmIndexes, cfg.AuditRetention.cutoff, bugs))
 	servers := map[string]*http.Server{
 		cfg.Listen.API:     newServer(site),
 		cfg.Listen.Gateway: newServer(gw),

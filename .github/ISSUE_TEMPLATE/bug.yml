@@ -2,25 +2,90 @@ name: Bug report
 description: Report a reproducible problem without private data.
 labels: [bug]
 body:
+  # Report a bug in the app fills edition, version, environment and decision by id (web/src/bug-report.ts).
   - type: markdown
     attributes:
-      value: Do not submit vulnerabilities here. Follow SECURITY.md. Remove tokens, internal names and personal data.
+      value: |
+        **Do not report vulnerabilities here.** Use [private vulnerability reporting](https://github.com/OttawaCloudConsulting/decant-server/security/advisories/new). That includes any package Decant served when policy should have blocked it.
+
+        Remove secrets, internal names and personal data. This issue is public, and files you attach are public as soon as they upload.
   - type: input
-    id: environment
+    id: edition
     attributes:
-      label: Decant version, client and deployment mode
+      label: Decant edition
+      description: Desktop macOS, Desktop Linux, Desktop Windows or Server. For Server, add container or binary.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Decant version
+      description: For a container, add the image tag or digest. Enter "unknown" if you cannot find it.
+    validations:
+      required: true
+  - type: dropdown
+    id: ecosystem
+    attributes:
+      label: Ecosystem
+      options: [npm, PyPI, Maven, NuGet, Go, RubyGems, Cargo, Composer, OCI images, Helm, Not package-specific]
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Package pulls, Policy and rules, Vulnerability findings, Console UI, Install and update, Sign-in and access, Audit, Other]
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, the exact error or refusal text with private data removed, and the HTTP status if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
       label: Steps to reproduce
-      description: Use a minimal example with public or synthetic data.
+      description: The smallest example that fails. Include the exact command, the client and its version (such as npm 10.9.2 or docker 27.3), the package version and any policy settings that matter. Use public or synthetic packages.
+      placeholder: |
+        1.
+        2.
+        3.
     validations:
       required: true
   - type: textarea
-    id: outcome
+    id: decision
     attributes:
-      label: Expected and observed behavior
-    validations:
-      required: true
+      label: Package decision
+      description: If a package was blocked when it should have been allowed, or the reason looks wrong, give the decision you got and the one you expected. Public package names, versions and advisory IDs help.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, architecture, browser and the ecosystems you use.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Log lines from around the failure. They contain package paths, request IDs, account names and home-directory paths, so replace those first.
+        Server: copy the container or service output. macOS and Linux: start Decant Desktop from a terminal, or for a failed update read `update.log`. Windows: the app writes no log.
+      render: shell
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: How often it happens, the last version that worked, a workaround, and screenshots or recordings.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed private data, and this is not a security vulnerability.
+          required: true
+        - label: I searched existing issues.

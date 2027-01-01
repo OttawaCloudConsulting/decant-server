@@ -138,9 +138,10 @@ export async function requests(page: Page) {
     const select = detail.querySelector<HTMLSelectElement>('#version')
     if (select) select.onchange = () => {
       const selected = Number(select.value)
-      // The new decision takes a moment to load. Add Rule must not name the old version until then.
+      // The new decision takes a moment to load. Add Rule and Report a bug must not describe the old version until then.
       const [rule] = requestRule(me, recorded, selected)
       if (rule) detail.querySelector('[data-add-rule]')?.replaceWith(render(document, rule))
+      detail.querySelector('#report-decision')?.remove()
       void inspect(selected).catch(fail)
     }
   }

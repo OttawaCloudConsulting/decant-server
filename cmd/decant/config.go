@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OttawaCloudConsulting/decant-server/internal/api"
 	"github.com/OttawaCloudConsulting/decant-server/internal/cache"
 	"github.com/OttawaCloudConsulting/decant-server/internal/core"
 	"github.com/OttawaCloudConsulting/decant-server/internal/identity"
@@ -77,6 +78,9 @@ type config struct {
 	PublicURL string `json:"public_url"`
 
 	GatewayURL string `json:"gateway_url"`
+	// BugReportURL is where the console's Report a bug goes. Empty means Decant's public issue
+	// form, an http or https URL an internal tracker, and "off" removes it.
+	BugReportURL string `json:"bug_report_url"`
 	// OIDCProviders are the OpenID Connect providers that people sign in through, side by side.
 	// A change needs a restart.
 	OIDCProviders []oidcProvider `json:"oidc_providers"`
@@ -206,6 +210,10 @@ func (c config) validate() error {
 	}
 	if _, ok := httpURL(c.OSV.BaseURL); c.OSV.BaseURL != "" && !ok {
 		return fmt.Errorf("osv.base_url %q must be an absolute http or https URL", c.OSV.BaseURL)
+	}
+	// Every signed-in user sees this URL, so it may hold no credentials.
+	if u, ok := httpURL(c.BugReportURL); c.BugReportURL != "" && c.BugReportURL != api.BugReportsOff && (!ok || u.User != nil) {
+		return fmt.Errorf("bug_report_url must be %q or an absolute http or https URL with no user info", api.BugReportsOff)
 	}
 	if c.OSV.PollInterval < 0 {
 		return errors.New("osv.poll_interval must not be negative")

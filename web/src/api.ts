@@ -3,6 +3,7 @@
 export interface Account {
   desktop?: boolean
   platform?: string
+  bug_reports?: boolean
   name: string
   roles: string[]
   groups: string[]

@@ -102,6 +102,9 @@ func strict(b []byte, v any) error {
 }
 
 // RuleJSON is core.Rule in its JSON form.
+// FailureModeName is m's name in the settings' JSON.
+func FailureModeName(m core.FailureMode) string { return failureNames[m] }
+
 type RuleJSON core.Rule
 
 func (r RuleJSON) MarshalJSON() ([]byte, error) {
