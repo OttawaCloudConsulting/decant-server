@@ -62,6 +62,9 @@ func TestBlockedNameStaysLocal(t *testing.T) {
 		t.Errorf("an exception for 7.0.0 listed %d versions, want 1", len(p.Versions))
 	}
 
+	put(core.BlockHard, core.NameExact, "is-number", core.VersionSet{Exact: []string{"7.0.0"}})
+	get("is-number", 404, false)
+
 	st := policy.Defaults()
 	st.ReportOnly = map[core.RepoID]bool{repo: true}
 	if err := f.pol.PutSettings(context.Background(), admin, f.pol.Current().Gen(), st); err != nil {
