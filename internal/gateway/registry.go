@@ -192,6 +192,10 @@ func (g *gateway) recordManifest(w http.ResponseWriter, r *http.Request, c *call
 }
 
 func (g *gateway) resolveManifest(ctx context.Context, c *call, ref string) (*manifestResult, error) {
+	if pd, ok := g.eng.DecideName(policy.Query{Consumer: c.consumer, Repo: c.repo, Package: c.req.Package}); ok {
+		d := pd.Decisions[0]
+		return &manifestResult{decision: d, facts: facts(&d, pd), detail: manifestDetail{Reference: ref}}, nil
+	}
 	if c.req.Package.Ecosystem == core.Helm {
 		return g.resolveChart(ctx, c, ref)
 	}

@@ -204,6 +204,13 @@ test('Add Rule needs both read_policy and write_policy', () => {
   }
 })
 
+test('a refusal by name alone shows its recorded decision and how to ask for an exception', () => {
+  const { version: _, ...byName } = event
+  const shown = text(requestDetail(me, { ...byName, decision: { ...facts, rule: 'rule-7' } }))
+  assert.match(shown, /rule-7/)
+  assert.match(shown, /Request lookup/)
+})
+
 test('a request offers Add Rule for the version it names, and metadata for the selected version', () => {
   const target = { ecosystem: 'npm', repository: 'npm-a', package: 'demo' }
   assert.deepEqual(drafts(requestDetail(policyAdmin, event)), [{ ...target, version: '1' }])

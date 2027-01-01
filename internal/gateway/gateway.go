@@ -59,8 +59,10 @@ type Repo struct {
 	Adapter adapter.Adapter
 }
 
-// Decider evaluates either one package or a batch against one policy snapshot.
+// Decider evaluates either one package or a batch against one policy snapshot, or a name whose
+// versions are not known.
 type Decider interface {
+	DecideName(q policy.Query) (core.PackageDecisions, bool)
 	Decide(ctx context.Context, q policy.Query) (core.PackageDecisions, error)
 	DecideMany(ctx context.Context, qs []policy.Query) ([]core.PackageDecisions, error)
 }
@@ -216,6 +218,9 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request, id string) {
 	c := &call{id: id, repo: core.RepoID(repo), a: a, req: req, consumer: consumer, cred: cred, peer: peer, forwarded: forwarded}
 	if catalog != nil {
 		g.serveChart(w, r, c, catalog)
+		return
+	}
+	if (req.Kind == adapter.Metadata || req.Kind == adapter.PassThrough && req.Package.Name != "") && g.refuseName(w, r, c) {
 		return
 	}
 	switch req.Kind {

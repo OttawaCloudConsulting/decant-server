@@ -108,7 +108,9 @@ export function requestRule(me: Account, event: AuditEvent, selected = 0): El[] 
 export function requestDetail(me: Account, event: AuditEvent, explanation?: Explanation, selected = 0, imageScanningDisabled = false): El {
   const versions = recordedVersions(event)
   const item = versions[selected]
-  const facts = item?.facts
+  // A refusal by name alone records no version, because decant did not ask upstream which exist.
+  const byName = event.kind === 'artifact_refused' && !event.version
+  const facts = byName ? event.decision : item?.facts
   const repo = event.repository
   const requestID = chartRefusal(me, event)
   const oversized = facts?.reason === 'artifact_too_large'
@@ -130,7 +132,10 @@ export function requestDetail(me: Account, event: AuditEvent, explanation?: Expl
     ...(changed ? [h('p', { class: 'warning' }, 'The policy or advisories changed since this request.')] : []),
     h('div', { class: 'compare' },
       h('section', { class: 'panel stack' }, h('h2', {}, 'At request time'),
-        facts ? stored(facts, event) : h('p', {}, 'No stored decision.'), ...registryDetail(event, imageScanningDisabled)),
+        facts ? stored(facts, event) : h('p', {}, 'No stored decision.'),
+        ...(byName ? [h('p', {}, 'A rule blocks every version, so Decant did not ask upstream for this package. To check one version or request an exception, go to ',
+          h('a', { href: '/requests', 'data-route': '' }, 'Request lookup'), ' and select Look up a package version.')] : []),
+        ...registryDetail(event, imageScanningDisabled)),
       h('section', { class: 'panel stack' }, h('h2', {}, oversized ? 'Current policy' : 'Current decision'),
         ...(requestID ? [h('small', {}, 'Chart policy for the images resolved by this pull. A new pull may resolve different images.')] : []),
         decision && explanation ? liveDecision(decision, explanation.rules, explanation.package.ecosystem, imageScanningDisabled) :

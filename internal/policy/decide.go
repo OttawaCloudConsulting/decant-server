@@ -47,6 +47,38 @@ func (s *Service) Decide(ctx context.Context, q Query) (core.PackageDecisions, e
 	return s.DecideWith(ctx, s.Current(), q)
 }
 
+// DecideName decides q's package by its name alone, for a caller that must not ask upstream
+// which versions exist. It reports false unless an enforced rule blocks every version, whatever
+// their findings: an allow rule that could win for any version leaves the decision to Decide.
+// The one decision returned names no version.
+func (s *Service) DecideName(q Query) (core.PackageDecisions, bool) {
+	snap := s.Current()
+	if !snap.blocksNames || snap.settings.ReportOnly[q.Repo] {
+		return core.PackageDecisions{}, false
+	}
+	cands := snap.candidates(q.Repo, q.Package, q.Consumer, s.cfg.Now())
+	var every []*entry
+	for _, e := range cands {
+		if e.rule.Target.Versions.All {
+			every = append(every, e)
+		}
+	}
+	t := snap.terms(q)
+	d := t.decide(core.Complete, nil, every)
+	if d.Effect != core.EffectBlock {
+		return core.PackageDecisions{}, false
+	}
+	if d.Basis == core.ByRule {
+		winner := cands[slices.IndexFunc(cands, func(e *entry) bool { return e.rule.ID == d.Rule })]
+		for _, e := range cands {
+			if r, _ := t.compare(e, winner); r < 0 && e.rule.Action == core.Allow {
+				return core.PackageDecisions{}, false
+			}
+		}
+	}
+	return core.PackageDecisions{Package: q.Package, PolicyGen: snap.gen, Decisions: []core.Decision{d}}, true
+}
+
 // DecideWith is Decide against snap, which Current or Propose returned, for a dry-run
 // (extension E11).
 func (s *Service) DecideWith(ctx context.Context, snap *Snapshot, q Query) (core.PackageDecisions, error) {
