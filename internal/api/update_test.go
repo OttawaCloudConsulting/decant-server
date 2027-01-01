@@ -91,7 +91,7 @@ func TestDesktopWithoutUpdatesHasNoUpdateRoutes(t *testing.T) {
 }
 
 func TestServerAPIHasNoUpdateRoutes(t *testing.T) {
-	_, patterns := routes(nil, nil, nil, nil, nil, "", nil, time.Second, time.Second, &kevFeed{}, nil, nil)
+	_, patterns := routes(nil, nil, nil, nil, nil, "", nil, time.Second, time.Second, &kevFeed{}, nil, BugReports{}, nil)
 	for _, p := range patterns {
 		if strings.Contains(p, "/update") {
 			t.Errorf("the server API serves %s", p)

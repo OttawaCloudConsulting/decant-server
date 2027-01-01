@@ -118,8 +118,8 @@ func TestProviderSignInRoutes(t *testing.T) {
 		t.Fatal("the sign-in through dex2 set no session")
 	}
 	for c, want := range map[*http.Cookie]string{
-		session:  "map[groups:[dex1:admins dex1:devs] name:dex1:alice permissions:[administer decide_exception explain_any explain_own own_tokens read_dashboards read_policy read_users request_exception signed_in write_policy] roles:[admin]]",
-		session2: "map[groups:[dex2:admins dex2:devs] name:dex2:alice permissions:[signed_in] roles:[]]",
+		session:  "map[bug_reports:true groups:[dex1:admins dex1:devs] name:dex1:alice permissions:[administer decide_exception explain_any explain_own own_tokens read_dashboards read_policy read_users request_exception signed_in write_policy] roles:[admin]]",
+		session2: "map[bug_reports:true groups:[dex2:admins dex2:devs] name:dex2:alice permissions:[signed_in] roles:[]]",
 	} {
 		resp, got := f.send("GET", "/api/v1/me", "", http.Header{"Cookie": {c.Name + "=" + c.Value}})
 		if resp.StatusCode != http.StatusOK || fmt.Sprint(got) != want {

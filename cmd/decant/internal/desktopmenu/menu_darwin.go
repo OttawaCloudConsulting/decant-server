@@ -9,22 +9,25 @@ package desktopmenu
 #cgo LDFLAGS: -framework Cocoa
 #import <Cocoa/Cocoa.h>
 
-// Wails v2 expands AppMenu in AppKit only. Move the Wails item, including
-// its callback and accelerator, into that menu after the optional About group.
-static void placeSettings(void) {
+// Wails v2 expands AppMenu in AppKit only. Move the Wails items, including
+// their callbacks and accelerators, into that menu after the optional About group.
+static void placeItems(void) {
 	dispatch_async(dispatch_get_main_queue(), ^{
 		NSMenu *bar = NSApp.mainMenu;
 		NSMenu *app = bar.itemArray.firstObject.submenu;
-		NSMenuItem *settings = [bar itemWithTitle:@"Settings…"];
-		if (!app || !settings) return;
+		if (!app) return;
 
 		NSInteger hide = [app indexOfItemWithTarget:nil andAction:@selector(hide:)];
 		NSInteger index = hide < 0 ? 0 : hide;
-		[settings retain];
-		[bar removeItem:settings];
-		[app insertItem:settings atIndex:index];
-		[settings release];
-		[app insertItem:[NSMenuItem separatorItem] atIndex:index + 1];
+		for (NSString *title in @[@"Settings…", @"Report a Bug…"]) {
+			NSMenuItem *item = [bar itemWithTitle:title];
+			if (!item) continue;
+			[item retain];
+			[bar removeItem:item];
+			[app insertItem:item atIndex:index++];
+			[item release];
+		}
+		[app insertItem:[NSMenuItem separatorItem] atIndex:index];
 	});
 }
 */
@@ -47,6 +50,6 @@ func Configure(app *options.App) {
 	})
 	app.OnStartup = func(ctx context.Context) {
 		startup.Store(ctx)
-		C.placeSettings()
+		C.placeItems()
 	}
 }

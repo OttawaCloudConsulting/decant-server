@@ -79,7 +79,7 @@ func (f *fakeFindings) Lookup(ctx context.Context, p core.PackageRef, vs []core.
 // newMux registers every route behind the gate, and returns the mux with the patterns that it
 // registered. Each read runs under deadline, and each dry-run under dryRun.
 func newMux(db *store.DB, ids *identity.Service, pol *policy.Service, cache CacheReader, repos map[core.RepoID]core.Ecosystem, gatewayURL string, helmIndexes map[core.RepoID]bool, deadline, dryRun time.Duration, feed *kevFeed) (*http.ServeMux, []string) {
-	return routes(db, ids, pol, cache, repos, gatewayURL, helmIndexes, deadline, dryRun, feed, nil, nil)
+	return routes(db, ids, pol, cache, repos, gatewayURL, helmIndexes, deadline, dryRun, feed, nil, BugReports{Version: "1.2.3"}, nil)
 }
 
 // newFixture serves the API with no person and no rule. trusted are the trusted proxies.

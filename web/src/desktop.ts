@@ -45,7 +45,7 @@ export function shortcut(event: KeyboardEvent): 'settings' | 'back' | 'forward' 
   return undefined
 }
 
-async function copyText(value: string) {
+export async function copyText(value: string) {
   if (window.runtime) {
     if (!await window.runtime.ClipboardSetText(value)) throw new Error()
   } else await navigator.clipboard.writeText(value)

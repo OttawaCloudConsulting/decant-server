@@ -40,8 +40,8 @@ export interface Explanation {
   rules: Record<string, string>; decisions: Decision[]
 }
 
-const effects = ['unknown', 'allow', 'warn', 'block']
-const bases = ['unknown', 'hard block', 'rule', 'baseline', 'unverified']
+export const effects = ['unknown', 'allow', 'warn', 'block']
+export const bases = ['unknown', 'hard block', 'rule', 'baseline', 'unverified']
 const severities = ['none', 'unrated', 'low', 'medium', 'high', 'critical']
 
 export function scanStatus(ecosystem: string, data: string, imageScanningDisabled = false, when: 'current' | 'recorded' = 'current'): El {

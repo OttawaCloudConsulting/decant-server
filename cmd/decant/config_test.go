@@ -75,6 +75,7 @@ func TestParseConfigRejects(t *testing.T) {
 		{"api address", `"127.0.0.1:8081"`, `"localhost"`, "listen.api"},
 		{"gateway missing", `, "gateway": "127.0.0.1:8080"`, ``, "listen.gateway"},
 		{"same listeners", `"127.0.0.1:8080"`, `"127.0.0.1:8081"`, "must differ"},
+		{"bug report URL", `"database"`, `"bug_report_url": "javascript:alert(1)", "database"`, "bug_report_url"},
 		{"database", `"database": "/var/lib/decant/decant.db"`, `"database": ""`, "database is required"},
 		{"blob dir", `"blob_dir": "/var/lib/decant/blobs",`, ``, "blob_dir is required"},
 		{"repository id", `"npm-public"`, `"NPM public"`, "repositories[0].id"},

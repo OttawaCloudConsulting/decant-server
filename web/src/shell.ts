@@ -4,6 +4,7 @@ import { icon } from './icons.ts'
 import { username, newPassword } from './credentials.ts'
 import { h, type Child, type El } from './tree.ts'
 import type { Account, Health, Options } from './api.ts'
+import { bugReportLink } from './bug-report.ts'
 import { navigation } from './navigation.ts'
 
 const signInErrors = new Map([
@@ -70,11 +71,11 @@ const notices = 'https://github.com/OttawaCloudConsulting/decant-server/blob/mai
 // AGPL-3.0 section 0 "Appropriate Legal Notices": copyright, no warranty, where to read the
 // licence, and (section 13) where to get the source. The signed-out page carries the same
 // links, but signed-in users and the desktop app, which never signs out, see only this.
-function legalNotice(desktop: boolean): El {
+function legalNotice(desktop: boolean, bugReports: boolean): El {
   const link = (href: string, label: string) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label)
   return h('footer', { class: 'legal', 'aria-label': 'Legal notices' },
     h('small', {}, 'Copyright (C) 2026 Ottawa Cloud Consulting Inc. Free software under the GNU AGPL 3.0 or later, with no warranty.'),
-    h('small', {}, ...(desktop ? [link(userGuide, 'User guide'), ' · '] : []),
+    h('small', {}, ...(bugReports ? [bugReportLink('Report a bug'), ' · '] : []), ...(desktop ? [link(userGuide, 'User guide'), ' · '] : []),
       link('https://github.com/OttawaCloudConsulting/decant-server', 'Source code'), ' · ',
       link('https://www.gnu.org/licenses/agpl-3.0.html', 'Licence'), ' · ',
       link(notices, 'Third-party notices'), ' · ',
@@ -137,7 +138,7 @@ export function shell(account: Account, path: string, dark: boolean, page: El): 
         h('div', {}, h('strong', {}, account.name),
           h('small', {}, (account.roles ?? []).map(r => r.replaceAll('_', ' ')).join(', ') || 'No role')),
         h('button', { type: 'button', id: 'sign-out', title: 'Sign out', 'aria-label': 'Sign out' }, icon('exit'))),
-      legalNotice(!!account.desktop)),
+      legalNotice(!!account.desktop, !!account.bug_reports)),
     h('header', {},
       h('button', { id: 'menu', 'aria-expanded': 'false', 'aria-controls': 'navigation', 'aria-label': 'Menu' }, icon('menu')),
       ...(path === '/' && account.permissions.includes('read_dashboards') ? [h('h1', {}, 'Dashboard')] : []),

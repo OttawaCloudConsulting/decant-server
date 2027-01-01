@@ -32,6 +32,7 @@ var decision4 = map[string]string{
 	"GET /api/v1/auth/{provider}/start":           "open",
 	"GET /api/v1/auth/{provider}/callback":        "open",
 	"GET /api/v1/me":                              "yes yes yes yes yes yes",
+	"GET /api/v1/bug-report":                      "yes yes yes yes yes yes",
 	"POST /api/v1/sign-out":                       "yes yes yes yes yes yes",
 	"PUT /api/v1/users/{name}/password":           "yes yes yes yes yes yes",
 	"GET /api/v1/dashboards/osv":                  "no  yes yes yes yes yes",
@@ -182,6 +183,7 @@ func TestRoleMatrix(t *testing.T) {
 		"GET /api/v1/auth/{provider}/callback": {path: fixed("/api/v1/auth/dex1/callback?state=s&code=c"), ok: 302},
 		"GET /api/v1/providers":                {ok: 200},
 		"GET /api/v1/me":                       {ok: 200},
+		"GET /api/v1/bug-report":               {ok: 200},
 		"POST /api/v1/sign-out":                {ok: 204},
 		"PUT /api/v1/users/{name}/password": {
 			path: func(c *matrixCaller) string {

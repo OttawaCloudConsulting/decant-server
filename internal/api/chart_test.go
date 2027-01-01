@@ -39,7 +39,7 @@ func (f *fixture) serveCharts(coverage *findings.Coverage) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.srv = httptest.NewServer(New(f.db, f.ids, pol, f.cache, repos, "https://packages.example", map[core.RepoID]bool{"other": true}, nil))
+	f.srv = httptest.NewServer(New(f.db, f.ids, pol, f.cache, repos, "https://packages.example", map[core.RepoID]bool{"other": true}, nil, BugReports{}))
 	t.Cleanup(f.srv.Close)
 }
 

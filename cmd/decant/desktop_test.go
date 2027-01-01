@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,9 +34,9 @@ import (
 func TestDesktopMenu(t *testing.T) {
 	var events []string
 	bar := desktopmenu.New(func(event string) { events = append(events, event) })
-	if len(bar.Items) != 4 || bar.Items[0].Role != menu.AppMenuRole ||
+	if len(bar.Items) != 5 || bar.Items[0].Role != menu.AppMenuRole ||
 		bar.Items[1].Role != menu.EditMenuRole || bar.Items[2].Role != menu.WindowMenuRole {
-		t.Fatal("expected the standard App, Edit and Window menus plus Settings")
+		t.Fatal("expected the standard App, Edit and Window menus plus Settings and Report a Bug")
 	}
 	settings := bar.Items[3]
 	if settings.Label != "Settings…" || settings.Disabled || settings.Hidden || settings.Click == nil ||
@@ -44,8 +45,9 @@ func TestDesktopMenu(t *testing.T) {
 		t.Fatalf("expected Settings… with Command-comma, got %+v", settings)
 	}
 	settings.Click(nil)
-	if len(events) != 1 || events[0] != "open-settings" {
-		t.Fatalf("Settings emitted %q", events)
+	bar.Items[4].Click(nil)
+	if !slices.Equal(events, []string{"open-settings", "report-bug"}) {
+		t.Fatalf("Settings and Report a Bug emitted %q", events)
 	}
 }
 
@@ -125,7 +127,7 @@ func desktopGet(t *testing.T, cfg config, path, host, header string, status int)
 }
 
 func TestServerHasNoCacheUsage(t *testing.T) {
-	site := api.New(nil, nil, nil, nil, nil, "", nil, nil)
+	site := api.New(nil, nil, nil, nil, nil, "", nil, nil, api.BugReports{})
 	desktopAPI(t, site, "GET", "cache/usage", "", 404)
 }
 

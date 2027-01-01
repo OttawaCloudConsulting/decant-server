@@ -165,7 +165,7 @@ func TestCredentialStates(t *testing.T) {
 	ctx := context.Background()
 	clock := &testClock{t: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}
 	f := newFixtureWith(t, setup{ttl: time.Minute, now: clock.now, maxSignInAge: 30 * time.Minute})
-	mgmt := httptest.NewServer(api.New(f.db, f.ids, f.pol, f.cache, map[core.RepoID]core.Ecosystem{repo: core.NPM, other: core.NPM}, "", nil, nil))
+	mgmt := httptest.NewServer(api.New(f.db, f.ids, f.pol, f.cache, map[core.RepoID]core.Ecosystem{repo: core.NPM, other: core.NPM}, "", nil, nil, api.BugReports{}))
 	t.Cleanup(mgmt.Close)
 	client := netip.MustParseAddr("192.0.2.7")
 

@@ -81,7 +81,7 @@ func TestExportAcrossRetentionCutoff(t *testing.T) {
 	}
 	path := "/api/v1/audit/export?limit=1&since=" + start.Format(time.RFC3339) + "&until=" + start.Add(time.Hour).Format(time.RFC3339)
 	serve := func(cutoff time.Time) {
-		f.srv = httptest.NewServer(New(f.db, f.ids, f.pol, f.cache, f.repos, "", nil, func(time.Time) time.Time { return cutoff }))
+		f.srv = httptest.NewServer(New(f.db, f.ids, f.pol, f.cache, f.repos, "", nil, func(time.Time) time.Time { return cutoff }, BugReports{}))
 		t.Cleanup(f.srv.Close)
 	}
 	serve(start)
