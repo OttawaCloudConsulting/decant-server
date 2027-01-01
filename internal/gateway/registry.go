@@ -334,7 +334,7 @@ func (g *gateway) serveImageBlob(w http.ResponseWriter, r *http.Request, c *call
 	for _, p := range parents {
 		var m *manifestResult
 		if c.req.Package.Ecosystem == core.Helm {
-			m, err = g.resolveChart(ctx, c, p.Manifest)
+			m, err = g.resolveManifest(ctx, c, p.Manifest)
 		} else {
 			m, err = g.decideLeaf(ctx, c, &manifestResult{}, p.Manifest, p.Subject)
 		}

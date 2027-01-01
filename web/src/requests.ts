@@ -133,8 +133,9 @@ export function requestDetail(me: Account, event: AuditEvent, explanation?: Expl
     h('div', { class: 'compare' },
       h('section', { class: 'panel stack' }, h('h2', {}, 'At request time'),
         facts ? stored(facts, event) : h('p', {}, 'No stored decision.'),
-        ...(byName ? [h('p', {}, 'A rule blocks every version, so Decant did not ask upstream for this package. To check one version or request an exception, go to ',
-          h('a', { href: '/requests', 'data-route': '' }, 'Request lookup'), ' and select Look up a package version.')] : []),
+        ...(byName ? [h('p', {}, 'A rule blocks every version, so Decant did not ask upstream for this package. ', ...(event.package?.ecosystem === 'helm'
+          ? ['To use one version, ask a Policy admin to allow it.']
+          : ['To check one version or request an exception, go to ', h('a', { href: '/requests', 'data-route': '' }, 'Request lookup'), ' and select Look up a package version.']))] : []),
         ...registryDetail(event, imageScanningDisabled)),
       h('section', { class: 'panel stack' }, h('h2', {}, oversized ? 'Current policy' : 'Current decision'),
         ...(requestID ? [h('small', {}, 'Chart policy for the images resolved by this pull. A new pull may resolve different images.')] : []),

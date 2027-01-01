@@ -118,7 +118,10 @@ func (Adapter) Parse(in core.Inbound) (adapter.Request, error) {
 		if err != nil || !strings.HasSuffix(file, ".gemspec.rz") || !validSafeFileChars(file) {
 			return adapter.Request{}, fmt.Errorf("%w: quick marshal path %q", ErrNotSupported, in.Path)
 		}
-		gem, _, _, _ := ParseGemFilename(strings.TrimSuffix(file, "spec.rz"))
+		gem, _, _, ok := ParseGemFilename(strings.TrimSuffix(file, "spec.rz"))
+		if !ok {
+			return adapter.Request{}, fmt.Errorf("%w: cannot parse gemspec filename %q", ErrNotSupported, file)
+		}
 		return adapter.Request{
 			Kind:       adapter.PassThrough,
 			Credential: cred,
